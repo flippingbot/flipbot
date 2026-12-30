@@ -1,0 +1,50 @@
+name: Flip-varsler
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"
+  workflow_dispatch:
+  issue_comment:
+    types: [created]
+permissions:
+  contents: write
+  actions: write
+  issues: write
+concurrency:
+  group: flip-varsler
+  cancel-in-progress: false
+jobs:
+  sjekk:
+    if: github.event_name != 'issue_comment' || github.event.comment.author_association == 'OWNER'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Hent lagret historikk
+        run: |
+          mkdir ut
+          rc=0; git ls-remote --exit-code --heads origin data || rc=$?
+          if [ $rc -eq 0 ]; then
+            git fetch --depth=1 origin data
+            git archive FETCH_HEAD | tar -x -C ut
+          elif [ $rc -ne 2 ]; then exit 1; fi
+      - name: Analyser og varsle
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scan.mjs ut
+      - name: Lagre
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          cd ut
+          git init -q -b data
+          git config user.name flipbot
+          git config user.email flipbot@users.noreply.github.com
+          git add -A
+          git commit -qm "Oppdatert"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" data
+      - name: Hold planen aktiv
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable varsler.yml
