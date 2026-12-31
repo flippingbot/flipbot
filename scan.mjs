@@ -1,11 +1,25 @@
 // ===== DINE VALG =====
 const VALG = {
-  antall: 40,                 // hvor mange items som følges (20-50)
-  alltidMed: [],              // f.eks. ["Zulrah's scales", "Dragon bones"]
+  antall: 60,                 // hvor mange items som følges
+  alltidMed: [                // disse følges alltid, skriv navnet nøyaktig som på GE
+    "Dragon bones",
+    "Superior dragon bones",
+    "Aldarium",
+    "Torva full helm",
+    "Torva platebody",
+    "Torva platelegs",
+    "Torva armour set",
+    "Twisted bow",
+    "Soulreaper axe",
+    "Tumeken's shadow (uncharged)",
+    "Saradomin brew(4)",
+  ],
   aldriMed: [],
   cashPerItem: 60_000_000,    // maks du vil binde i ett item
+  totalCash: 550_000_000,     // items som koster mer enn dette merkes i varselet
   minProfitt: 300_000,        // minste forventede profitt for et kjøpsvarsel
   minAvkastning: 1.5,         // prosent etter skatt
+  minAvkastningDyre: 0.75,    // samme, for items over 100M
   kveldsoversikt: 22,         // klokkeslett i Norge, eller null for å slå av
   sak: 1,                     // nummeret på GitHub-saken som mobilen skriver til
 };
@@ -18,7 +32,7 @@ const HOOK = process.env.DISCORD_WEBHOOK || "";
 const GH = process.env.GH_API || "https://api.github.com", TOKEN = process.env.GITHUB_TOKEN || "";
 const REPO = process.env.GITHUB_REPOSITORY || "lokal";
 const PAUSE = +(process.env.PAUSE ?? 900);
-const DAYS = 56, PER_RUN = 300, HR = 3600, DAY = 86400;
+const DAYS = 56, PER_RUN = 500, HR = 3600, DAY = 86400;
 const EX = new Set("Energy potion(1)|Energy potion(2)|Energy potion(3)|Energy potion(4)|Bronze arrow|Iron arrow|Steel arrow|Bronze dart|Iron dart|Steel dart|Mind rune|Bass|Bread|Cake|Cooked chicken|Cooked meat|Herring|Lobster|Mackerel|Meat pie|Pike|Salmon|Shrimps|Tuna|Ardougne teleport|Camelot teleport|Civitas illa fortis teleport|Falador teleport|Kourend castle teleport|Lumbridge teleport|Varrock teleport|Games necklace(8)|Ring of dueling(8)|Teleport to house|Chisel|Gardening trowel|Glassblowing pipe|Hammer|Needle|Pestle and mortar|Rake|Saw|Secateurs|Seed dibber|Shears|Spade|Watering can".toLowerCase().split("|"));
 
 export const net = (p, n) => p - (EX.has(n.toLowerCase()) ? 0 : Math.min(5e6, Math.floor(p * .02 + 1e-9)));
@@ -89,14 +103,18 @@ export function analyse(it, H, D, latest, now, V = VALG) {
   const dl = D.map(x => x.avgLowPrice).filter(Boolean); o.pct6m = dl.length > 60 ? rank(dl, o.lo) : null;
   o.range = [Math.round(quant(lows, .02)), Math.round(quant(highs, .98))];
   const h14 = H.slice(-336).map(x => x.hi).filter(Boolean); o.target = Math.floor(quant(h14, .5));
-  o.hour = hourly(H); o.week = weekly(D); o.bt = backtest(H, it.name, V.minAvkastning / 100);
+  o.hour = hourly(H); o.week = weekly(D); const minRoi = o.lo > 1e8 ? V.minAvkastningDyre : V.minAvkastning; o.bt = backtest(H, it.name, minRoi / 100);
   const vol = H.slice(-72).reduce((a, x) => a + Math.min(x.lv || 0, x.hv || 0), 0) / 3;
-  o.qty = Math.floor(Math.min(it.limit * 2, vol * .1, V.cashPerItem / o.lo)); o.vol = Math.round(vol);
+  o.qty = Math.floor(Math.min(it.limit * 2, vol * .1, V.cashPerItem / o.lo)); if (!o.qty && vol >= 5 && V.alltidMed.some(n => n.toLowerCase() === it.name.toLowerCase())) o.qty = 1; o.over = o.lo > V.totalCash; o.vol = Math.round(vol);
   o.roi = net(o.target, it.name) / o.lo - 1; o.profit = Math.round((net(o.target, it.name) - o.lo) * o.qty);
   const lm = a => mean(a.map(x => x.lo).filter(Boolean)), fast = lm(H.slice(-3)) / lm(H.slice(-27, -3)) - 1;
   const trend = dl.length > 45 ? mean(dl.slice(-7)) / mean(dl.slice(-37, -7)) - 1 : 0;
   o.trend = trend; o.spark = []; for (let i = 0; i < H28.length; i += 6) { const v = H28.slice(i, i + 6).filter(x => x.lo && x.hi).map(x => (x.lo + x.hi) / 2); o.spark.push(v.length ? +mean(v).toPrecision(6) : null); }
-  const good = o.roi * 100 >= V.minAvkastning && o.profit >= V.minProfitt;
+  const good = o.roi * 100 >= minRoi && o.profit >= V.minProfitt;
+  // grensen den raske prisvakten ser etter mellom kjøringene
+  const sl = [...lows].sort((a, b) => a - b), nt = net(o.target, it.name);
+  o.buyAt = o.days >= 14 && o.qty && fast >= -.05 && trend >= -.12 && !(o.bt.n >= 3 && o.bt.mean <= 0) ? Math.floor(Math.min(sl[Math.max(0, Math.floor(sl.length * .15) - 1)], nt / (1 + minRoi / 100), nt - V.minProfitt / o.qty)) : 0;
+  o.ref = Math.round(lastLo);
   o.status = o.days < 14 ? "data" : fast < -.05 || trend < -.12 ? "faller" : o.pct <= .15 && good && !(o.bt.n >= 3 && o.bt.mean <= 0) ? "kjop" : o.pctHi >= .85 ? "dyr" : o.pct <= .25 ? "billig" : "vent";
   return o;
 }
@@ -138,6 +156,7 @@ function buyMsg(o) {
   const l = [`Billigere enn ${Math.round((1 - o.pct) * 100)} % av de siste 28 dagene.`];
   if (o.pct6m != null) l.push(o.pct6m < .3 ? "Lav også mot siste halvår." : o.pct6m > .7 ? "Men høy mot siste halvår." : "Midt på treet mot siste halvår.");
   if (o.bt.n) l.push(`Samme signal tidligere: ${Math.round(o.bt.win * o.bt.n)} av ${o.bt.n} ga profitt.`);
+  if (o.over) l.push("Koster mer enn cashen du har lagt inn.");
   const b = o.hour.buy, s = o.hour.sell; if (b?.sure) l.push(`Pleier å være billigst kl. ${hh(b.start)}–${hh(b.start + 3)}.`); if (s?.sure) l.push(`Pleier å være dyrest kl. ${hh(s.start)}–${hh(s.start + 3)}.`);
   return { title: `KJØP: ${o.name}`, url: link(o.id), color: 0x5aa9e6, description: l.join("\n"), fields: f };
 }
@@ -214,7 +233,7 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
       if (e.done && sold >= got) {
         const price = Math.min(s.target, Math.max(hi, s.buy)), p = (net(price, s.name) - s.buy) * sold;
         st.log.unshift({ id, name: s.name, t: s.t, end: e.t, buy: s.buy, sell: price, profit: p, how: "ekte" }); st.sig.splice(st.sig.indexOf(s), 1); st.cool[id] = now;
-        const next = items.filter(x => ["kjop", "billig"].includes(x.status) && x.id !== id && x.roi > .01 && x.profit > 0 && !(x.bt.n >= 3 && x.bt.mean <= 0) && !st.sig.some(q => q.id === x.id)).sort((a, b) => b.profit - a.profit)[0];
+        const next = items.filter(x => !x.over && ["kjop", "billig"].includes(x.status) && x.id !== id && x.roi > .01 && x.profit > 0 && !(x.bt.n >= 3 && x.bt.mean <= 0) && !st.sig.some(q => q.id === x.id)).sort((a, b) => b.profit - a.profit)[0];
         if (next) st.tips.push({ id: next.id, name: next.name, t: now, buy: next.lo, target: next.target, qty: next.qty });
         E.push({ title: `SOLGT: ${s.name}`, url: link(id), color: 0x5fbf77, description: `${N(sold)} stk solgt, anslått ${g(p)} etter skatt.\nEn slot er ledig. ${next ? `Neste forslag: **${next.name}**, by ${N(next.lo)} × ${N(next.qty)} og selg for ${N(next.target)}. Mulig ${g(next.profit)}.` : "Ingen av itemene er billige nok akkurat nå."}` });
       }
@@ -244,13 +263,16 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
   if (!st.hello) st.hello = await discord({ content: `Boten er koblet til og følger ${ids.length} items. Kjøpsvarsler starter når den har hentet to uker med historikk, som regel innen en time.\n${ids.map(i => byId.get(i).name).join(", ")}`.slice(0, 1950) });
   const lz = oslo(now);
   if (VALG.kveldsoversikt != null && lz.h >= VALG.kveldsoversikt && st.digest !== lz.d) {
-    const c = items.filter(o => ["kjop", "billig", "vent"].includes(o.status) && o.pct <= .4 && o.roi > .01 && !(o.bt.n >= 3 && o.bt.mean <= 0)).sort((a, b) => b.profit - a.profit).slice(0, 6);
+    const c = items.filter(o => !o.over && ["kjop", "billig", "vent"].includes(o.status) && o.pct <= .4 && o.roi > .01 && !(o.bt.n >= 3 && o.bt.mean <= 0)).sort((a, b) => b.profit - a.profit).slice(0, 6);
     if (items.some(o => o.status !== "data") && await discord({ embeds: [{ title: "Bud å legge inn i kveld", color: 0xf0c04a, description: c.length ? c.map(o => `**${o.name}**: by ${N(o.lo)} × ${N(o.qty)}, selg for ${N(o.target)}. Mulig ${g(o.profit)}.`).join("\n") : "Ingen av itemene er billige nok i kveld." }] })) { st.digest = lz.d; for (const o of c) if (!st.sig.some(s => s.id === o.id)) { st.tips = st.tips.filter(x => x.id !== o.id); st.tips.push({ id: o.id, name: o.name, t: now, buy: o.lo, target: o.target, qty: o.qty }); } }
   }
   st.log = st.log.slice(0, 100);
   fs.mkdirSync(dir, { recursive: true });
   const wr = (f, d) => fs.writeFileSync(`${dir}/${f}`, JSON.stringify(d));
   wr("hist.json", hist); wr("state.json", st);
+  wr("vakt.json", { t: now,
+    buy: items.filter(o => o.buyAt > 0 && !st.sig.some(s => s.id === o.id) && now - (st.cool[o.id] || 0) > 12 * HR).map(o => [o.id, o.buyAt, o.ref]),
+    sell: st.sig.filter(s => !s.told && (st.phone ? s.k : s.fill)).map(s => [s.id, s.target]) });
   wr("data.json", { t: now, phone: !!st.phone, left, open: st.sig, log: st.log, miss, items: items.map(({ H, ...o }) => ({ ...o, icon: byId.get(o.id).icon })) });
   console.log(`${ids.length} items, ${n} timer hentet, ${left} gjenstår, ${E.length} varsler`);
   return { items, E, left };
