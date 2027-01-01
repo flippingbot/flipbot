@@ -1,0 +1,612 @@
+<!doctype html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="OSRS Profitt">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#1b1712">
+<title>OSRS Creation Profitt</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500&display=swap">
+<style>
+/* Layout: one column ledger — header with price clock, sticky controls, recipe rows that expand into material lines */
+:root {
+  --bg: #f4f1e8;
+  --surface: #fffdf7;
+  --fg: #231e16;
+  --muted: #6f6656;
+  --line: #ddd5c3;
+  --gold: #a3780f;
+  --pos: #217a3c;
+  --neg: #b0352b;
+  --s-high: #a3780f; --s-low: #2f6db0;
+  --font-display: "Cinzel", Georgia, serif;
+  --font-body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1b1712; --surface: #241f18; --fg: #efe7d6; --muted: #a59a85;
+    --line: #3a3227; --gold: #e2b33c; --pos: #5cc77a; --neg: #ef6b5e;
+    --s-high: #e2b33c; --s-low: #6aa8ec;
+    color-scheme: dark;
+  }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg);
+  font: 15px/1.45 var(--font-body);
+  padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px);
+}
+.wrap { max-width: 760px; margin: 0 auto; padding-inline: 16px; padding-block: 20px 40px; }
+header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+h1 { font-family: var(--font-display); font-size: 1.55rem; margin: 0; letter-spacing: .02em; text-wrap: balance; }
+h1 span { color: var(--gold); }
+.clock { font-size: .82rem; color: var(--muted); display: flex; align-items: center; gap: 8px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); flex: none; }
+.dot.live { background: var(--pos); }
+.dot.err { background: var(--neg); }
+
+.controls {
+  position: sticky; top: env(safe-area-inset-top, 0px); z-index: 2;
+  background: var(--bg); padding-block: 12px; margin-top: 8px;
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+.tabs { display: flex; gap: 4px; margin-top: 14px; border-bottom: 1px solid var(--line); }
+.tabs button { border: 0; background: none; color: var(--muted); font: 600 .9rem var(--font-body); padding: 8px 12px; cursor: pointer;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--gold); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; background: var(--surface); color: var(--muted); font: 500 .82rem var(--font-body); padding: 7px 10px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--fg); color: var(--bg); }
+.refresh {
+  margin-left: auto; border: 1px solid var(--gold); background: transparent; color: var(--gold);
+  font: 600 .82rem var(--font-body); padding: 7px 12px; border-radius: 8px; cursor: pointer;
+}
+.refresh:disabled { opacity: .5; }
+button:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.hint { font-size: .78rem; color: var(--muted); margin: 10px 0 4px; }
+
+.err-box { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--neg); border-radius: 8px; color: var(--neg); }
+
+ol { list-style: none; margin: 0; padding: 0; }
+.row { border-bottom: 1px solid var(--line); }
+.row > button {
+  width: 100%; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 2px 12px;
+  text-align: left; background: none; border: 0; color: inherit; padding: 12px 2px; cursor: pointer; font: inherit;
+}
+.name { font-weight: 600; min-width: 0; }
+.sub { grid-column: 1; font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.profit { grid-row: 1 / span 2; grid-column: 2; align-self: center; text-align: right;
+  font: 500 1rem var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.profit small { display: block; font: .7rem var(--font-body); color: var(--muted); }
+.pos { color: var(--pos); } .neg { color: var(--neg); }
+.flag { display: inline-block; font-size: .68rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em;
+  color: var(--neg); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 6px; vertical-align: 1px; }
+
+.detail { padding: 0 2px 14px; }
+.detail table { width: 100%; border-collapse: collapse; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.detail td, .detail th { padding: 4px 0; border-top: 1px dashed var(--line); }
+.detail th { text-align: left; font-weight: 500; color: var(--muted); font-size: .72rem; text-transform: uppercase; letter-spacing: .05em; border-top: 0; }
+.detail td.n { text-align: right; font-family: var(--font-mono); padding-left: 10px; white-space: nowrap; }
+.detail tr.out td { font-weight: 600; }
+.detail a { color: var(--gold); font-size: .8rem; display: inline-block; margin-top: 8px; }
+.age { color: var(--muted); font-size: .7rem; }
+.chart { margin: 12px 0 8px; padding: 12px 12px 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+.chart-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; }
+.chart h2 { font: 600 .9rem var(--font-body); margin: 0; }
+.legend { display: flex; gap: 12px; font-size: .75rem; color: var(--muted); }
+.legend i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 5px; border-radius: 1px; }
+.chart-plot { position: relative; margin-top: 6px; }
+.chart svg { display: block; width: 100%; height: 170px; overflow: visible; font: 10px var(--font-body); }
+.chart .grid line { stroke: var(--line); }
+.chart .ax text { fill: var(--muted); font-variant-numeric: tabular-nums; }
+.chart .ln { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart .lbl { font: 500 10px var(--font-mono); fill: var(--fg); }
+.chart .xh { stroke: var(--muted); stroke-dasharray: 2 3; }
+.chart .dotm { stroke: var(--surface); stroke-width: 2; }
+.tip { position: absolute; top: 0; pointer-events: none; background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
+  padding: 6px 8px; font-size: .74rem; white-space: nowrap; font-variant-numeric: tabular-nums; box-shadow: 0 2px 8px rgb(0 0 0 / .12); }
+.tip b { font-weight: 600; } .tip .k { color: var(--muted); }
+.chart-msg { font-size: .78rem; color: var(--muted); padding: 30px 0; text-align: center; }
+footer { margin-top: 20px; font-size: .75rem; color: var(--muted); }
+footer a { color: inherit; }
+@media (prefers-reduced-motion: no-preference) { .row > button { transition: background .15s; } }
+.row > button:hover { background: var(--surface); }
+.chev { display: inline-block; width: 1em; color: var(--muted); font-size: .8em; }
+.detail tr.mat { cursor: pointer; }
+.detail tr.mat:hover td { background: var(--surface); }
+.detail tr.mat:focus-visible { outline: 2px solid var(--gold); outline-offset: -2px; }
+.detail tr.info td { border-top: 0; padding: 2px 0 10px 1em; }
+.info-box { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; font-size: .8rem; }
+.info-box dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 6px 14px; margin: 0; }
+.info-box dt { color: var(--muted); font-size: .68rem; text-transform: uppercase; letter-spacing: .05em; }
+.info-box dd { margin: 0; font-family: var(--font-mono); }
+.info-box p { margin: 8px 0 0; }
+.info-box ul { margin: 4px 0 0; padding-left: 1.1em; color: var(--muted); }
+.info-box .note { color: var(--muted); font-size: .74rem; }
+.info-box a { margin-top: 8px; margin-right: 14px; }
+.info-box table.src { margin-top: 6px; font-size: .78rem; }
+.info-box table.src th.n { text-align: right; }
+.info-box table.src tr.best td { font-weight: 600; }
+.tag { font-size: .64rem; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--pos);
+  border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; margin-left: 4px; vertical-align: 1px; }
+@media (max-width: 520px) { .info-box table.src td:nth-child(6), .info-box table.src th:nth-child(6),
+  .info-box table.src .age { display: none; } }
+.detail th.n { text-align: right; padding-left: 10px; }
+.har { width: 52px; font: 500 1rem var(--font-mono); text-align: center; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 2px; }
+.har:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.raad { margin: 10px 0; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; font-size: .88rem; }
+.raad p { margin: 0; } .raad p + p { margin-top: 6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1><span id="title">Creation</span> <span>Profitt</span></h1>
+    <div class="clock"><span class="dot" id="dot"></span><span id="status">Henter priser …</span></div>
+  </header>
+
+  <div class="tabs" role="tablist" aria-label="Fane">
+    <button role="tab" id="tab-creation" aria-selected="true">Creation</button>
+    <button role="tab" id="tab-zulrah" aria-selected="false">Zulrah</button>
+    <button role="tab" id="tab-sett" aria-selected="false">Sett</button>
+  </div>
+
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Prismodell">
+      <button id="mode-offer" aria-pressed="true">Tilbud</button>
+      <button id="mode-insta" aria-pressed="false">Insta</button>
+    </div>
+    <div class="seg" role="group" aria-label="Sortering">
+      <button id="sort-profit" aria-pressed="true">Profitt</button>
+      <button id="sort-name" aria-pressed="false">Navn</button>
+    </div>
+    <button class="refresh" id="refresh">Oppdater</button>
+  </div>
+  <p class="hint" id="hint"></p>
+  <div id="error" class="err-box" hidden></div>
+
+  <section class="chart" id="chart" hidden>
+    <div class="chart-head">
+      <h2>Zulrah's scales – siste 3 timer</h2>
+      <div class="legend"><span><i style="background:var(--s-high)"></i>Insta-kjøp (høy)</span><span><i style="background:var(--s-low)"></i>Insta-salg (lav)</span></div>
+    </div>
+    <div class="chart-plot" id="chart-plot"><div class="chart-msg">Henter prishistorikk …</div></div>
+  </section>
+
+  <ol id="list"></ol>
+
+  <footer>Priser fra <a href="https://prices.runescape.wiki" target="_blank" rel="noopener">OSRS Wiki Real-time Prices</a>. Oppdateres automatisk hvert minutt mens siden er åpen. 2 % GE-skatt (maks 5M) trekkes fra salget.</footer>
+</div>
+
+<script>
+const API = "https://prices.runescape.wiki/api/v1/osrs/latest";
+const COINS = 995, BANDOS_COMP = 26394, ARMA_PLATE = 27269;
+// Komponenter som ikke handles på GE: prisen er billigste kilde å bryte ned, per komponent
+const COMPONENTS = {
+  [BANDOS_COMP]: { how: "Knuses med hammer på Ancient Forge (GWD).",
+    src: [["Bandos chestplate",11832,3],["Bandos tassets",11834,2]] },
+  [ARMA_PLATE]: { how: "Brytes ned med chisel, krever 90 Crafting.",
+    src: [["Armadyl helmet",11826,1],["Armadyl chestplate",11828,4],["Armadyl chainskirt",11830,3]] },
+};
+const TAX = 0.02, TAX_CAP = 5000000;
+const W = "https://oldschool.runescape.wiki/w/";
+
+// [item, url-sti, materialer [navn, id, antall], output [navn, id, antall]]
+const RECIPES = [
+  ["Hunters' sunlight crossbow", "Hunters'_sunlight_crossbow", [["Sunlight antelope antler",29168,1],["Hunters' crossbow",10156,1]], ["Hunters' sunlight crossbow",28869,1]],
+  ["Saturated heart", "Saturated_heart", [["Imbued heart",20724,1],["Ancient essence",27616,150000]], ["Saturated heart",27641,1]],
+  ["Dragon nails", "Dragon_nails", [["Dragon metal sheet",31996,1]], ["Dragon nails",31406,15]],
+  ["Dragon hunter lance", "Dragon_hunter_lance", [["Hydra's claw",22966,1],["Zamorakian hasta",11889,1]], ["Dragon hunter lance",22978,1]],
+  ["Primordial boots", "Primordial_boots", [["Dragon boots",11840,1],["Primordial crystal",13231,1]], ["Primordial boots",13239,1]],
+  ["Eternal boots", "Eternal_boots", [["Infinity boots",6920,1],["Eternal crystal",13227,1]], ["Eternal boots",13235,1]],
+  ["Pegasian boots", "Pegasian_boots", [["Ranger boots",2577,1],["Pegasian crystal",13229,1]], ["Pegasian boots",13237,1]],
+  ["Bryophyta's staff", "Bryophyta's_staff", [["Battlestaff",1391,1],["Bryophyta's essence",22372,1]], ["Bryophyta's staff (uncharged)",22368,1]],
+  ["Torva full helm", "Torva_full_helm#Restored", [["Torva full helm (damaged)",26376,1],["Bandosian components",26394,1]], ["Torva full helm",26382,1]],
+  ["Torva platebody", "Torva_platebody#Restored", [["Torva platebody (damaged)",26378,1],["Bandosian components",26394,2]], ["Torva platebody",26384,1]],
+  ["Torva platelegs", "Torva_platelegs#Damaged", [["Torva platelegs (damaged)",26380,1],["Bandosian components",26394,2]], ["Torva platelegs",26386,1]],
+  ["Twinflame staff", "Twinflame_staff", [["Battlestaff",1391,1],["Ice element staff crown",30628,1],["Fire element staff crown",30631,1]], ["Twinflame staff",30634,1]],
+  ["Masori mask (f)", "Masori_armour#Fortified_2", [["Masori mask",27226,1],["Armadylean plate",27269,1]], ["Masori mask (f)",27235,1]],
+  ["Masori body (f)", "Masori_armour#Fortified_2", [["Masori body",27229,1],["Armadylean plate",27269,4]], ["Masori body (f)",27238,1]],
+  ["Masori chaps (f)", "Masori_armour#Fortified_2", [["Masori chaps",27232,1],["Armadylean plate",27269,3]], ["Masori chaps (f)",27241,1]],
+  ["Guardian boots", "Guardian_boots", [["Bandos boots",11836,1],["Black tourmaline core",21730,1]], ["Guardian boots",21733,1]],
+  ["Zaryte crossbow", "Zaryte_crossbow", [["Armadyl crossbow",11785,1],["Nihil horn",26372,1],["Nihil shard",26231,250]], ["Zaryte crossbow",26374,1]],
+  ["Burning claws", "Burning_claws", [["Burning claw",29574,2]], ["Burning claws",29577,1]],
+  ["Webweaver bow (u)", "Webweaver_bow#Charged", [["Craw's bow (u)",22547,1],["Fangs of Venenatis",27670,1]], ["Webweaver bow (u)",27652,1]],
+  ["Ursine chainmace (u)", "Ursine_chainmace#Charged", [["Viggora's chainmace (u)",22542,1],["Claws of Callisto",27667,1]], ["Ursine chainmace (u)",27657,1]],
+  ["Accursed sceptre (u)", "Accursed_sceptre#Charged", [["Thammaron's sceptre (u)",22552,1],["Skull of Vet'ion",27673,1]], ["Accursed sceptre (u)",27662,1]],
+  ["Venator bow (uncharged)", "Venator_bow#Charged", [["Venator shard",27614,5]], ["Venator bow (uncharged)",27612,1]],
+  ["Ring of suffering", "Zenyte_shard", [["Zenyte shard",19529,1],["Onyx",6573,1],["Gold bar",2357,1],["Cosmic rune",564,1],["Soul rune",566,20],["Blood rune",565,20]], ["Ring of suffering",19550,1]],
+  ["Necklace of anguish", "Zenyte_shard", [["Zenyte shard",19529,1],["Onyx",6573,1],["Gold bar",2357,1],["Cosmic rune",564,1],["Soul rune",566,20],["Blood rune",565,20]], ["Necklace of anguish",19547,1]],
+  ["Tormented bracelet", "Zenyte_shard", [["Zenyte shard",19529,1],["Onyx",6573,1],["Gold bar",2357,1],["Cosmic rune",564,1],["Soul rune",566,20],["Blood rune",565,20]], ["Tormented bracelet",19544,1]],
+  ["Amulet of torture", "Zenyte_shard", [["Zenyte shard",19529,1],["Onyx",6573,1],["Gold bar",2357,1],["Ball of wool",1759,1],["Cosmic rune",564,1],["Soul rune",566,20],["Blood rune",565,20]], ["Amulet of torture",19553,1]],
+  ["Amulet of rancour", "Amulet_of_rancour", [["Amulet of torture",19553,1],["Etched araxyte fang",33534,1]], ["Amulet of rancour",29801,1]],
+  ["Necklace of rupture", "Necklace_of_rupture", [["Necklace of anguish",19547,1],["Etched elder venator fang",33636,1]], ["Necklace of rupture",33639,1]],
+  ["Toxic staff (uncharged)", "Toxic_staff_of_the_dead#Charged", [["Staff of the Dead",11791,1],["Magic fang",12932,1]], ["Toxic staff (uncharged)",12902,1]],
+  ["Justiciar armour set", "Justiciar_armour", [["Justiciar faceguard",22326,1],["Justiciar chestguard",22327,1],["Justiciar legguards",22328,1]], ["Justiciar armour set",22438,1]],
+  ["Kodai wand", "Kodai_wand", [["Master wand",6914,1],["Kodai insignia",21043,1]], ["Kodai wand",21006,1]],
+];
+
+// Zulrah-fanen: bryte ned til skjell, og lage ferdige våpen/hjelmer. Output kan være flere varer.
+const SCALES = ["Zulrah's scales",12934,20000];
+const ZULRAH = [
+  ["Bryt ned: Tanzanite fang", "Tanzanite_fang", [["Tanzanite fang",12922,1]], SCALES],
+  ["Bryt ned: Toxic blowpipe (empty)", "Toxic_blowpipe", [["Toxic blowpipe (empty)",12924,1]], SCALES],
+  ["Bryt ned: Serpentine visage", "Serpentine_visage", [["Serpentine visage",12927,1]], SCALES],
+  ["Bryt ned: Serpentine helm (uncharged)", "Serpentine_helm", [["Serpentine helm (uncharged)",12929,1]], SCALES],
+  ["Bryt ned: Magic fang", "Magic_fang", [["Magic fang",12932,1]], SCALES],
+  ["Bryt ned: Toxic staff → SotD + Magic fang", "Toxic_staff_of_the_dead", [["Toxic staff (uncharged)",12902,1]], [["Staff of the Dead",11791,1],["Magic fang",12932,1]]],
+  ["Bryt ned: Toxic staff → SotD + skjell", "Toxic_staff_of_the_dead", [["Toxic staff (uncharged)",12902,1]], [["Staff of the Dead",11791,1],SCALES]],
+  ["Bryt ned: Toxic trident → Trident + Magic fang", "Trident_of_the_swamp", [["Uncharged toxic trident",12900,1]], [["Uncharged trident",11908,1],["Magic fang",12932,1]]],
+  ["Bryt ned: Toxic trident → Trident + skjell", "Trident_of_the_swamp", [["Uncharged toxic trident",12900,1]], [["Uncharged trident",11908,1],SCALES]],
+  ["Lag: Toxic blowpipe (empty)", "Toxic_blowpipe", [["Tanzanite fang",12922,1]], ["Toxic blowpipe (empty)",12924,1]],
+  ["Lag: Serpentine helm (uncharged)", "Serpentine_helm", [["Serpentine visage",12927,1]], ["Serpentine helm (uncharged)",12929,1]],
+  ["Lag: Toxic staff (uncharged)", "Toxic_staff_of_the_dead", [["Staff of the Dead",11791,1],["Magic fang",12932,1]], ["Toxic staff (uncharged)",12902,1]],
+  ["Lag: Uncharged toxic trident", "Trident_of_the_swamp", [["Uncharged trident",11908,1],["Magic fang",12932,1]], ["Uncharged toxic trident",12900,1]],
+];
+const TABS = {
+  creation: { title: "Creation", list: RECIPES },
+  zulrah: { title: "Zulrah", list: ZULRAH,
+    note: "Bryt ned/lag med chisel (gjenbrukes). Blowpipe krever 78 Fletching, Serpentine helm 52 Crafting, Toxic staff og Toxic trident 59 Crafting. Toxic staff og Toxic trident må være uladet for å tas fra hverandre." },
+};
+TABS.sett = { title: "Sett", list: [],
+  note: "Skriv inn hvor mange deler du har. Deler du mangler regnes til det billigste av å kjøpe eller lage dem. Bytt til sett gratis hos en GE-clerk (Sets)." };
+const outsOf = out => Array.isArray(out[0]) ? out : [out];
+
+const store = {
+  get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch {} },
+};
+let mode = store.get("osrs-mode", "offer");   // offer: kjøp mat. på low, selg på high (som Excel). insta: motsatt.
+let sort = store.get("osrs-sort", "profit");
+let tab = TABS[location.hash.slice(1)] ? location.hash.slice(1) : store.get("osrs-tab", "creation");
+if (!TABS[tab]) tab = "creation";
+let prices = null, fetchedAt = null, loading = false;
+const open = new Set();
+const openMat = new Set();
+// Bare "Lag"-oppskrifter med én output brukes til "kan lages selv"
+const byOut = new Map([...RECIPES, ...ZULRAH].filter(r => !Array.isArray(r[3][0]) && r[3][0] !== SCALES[0]).map(r => [r[3][1], r]));
+// GE-skatt beregnes per stk og rundes ned (varer under 50 gp blir skattefrie)
+const taxOf = (unit, qty) => Math.min(Math.floor((unit ?? 0) * TAX), TAX_CAP) * qty;
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+const $ = id => document.getElementById(id);
+const gp = n => n == null ? "–" : Math.round(n).toLocaleString("nb-NO");
+const short = n => {
+  const a = Math.abs(n), s = n < 0 ? "−" : "+";
+  if (a >= 1e6) return s + (a / 1e6).toFixed(a >= 1e8 ? 0 : 2).replace(".", ",") + "M";
+  if (a >= 1e3) return s + Math.round(a / 1e3) + "k";
+  return s + Math.round(a);
+};
+const ago = t => {
+  if (!t) return "";
+  const m = Math.round((Date.now() / 1000 - t) / 60);
+  return m < 1 ? "nå" : m < 60 ? m + " min" : m < 1440 ? Math.round(m / 60) + " t" : Math.round(m / 1440) + " d";
+};
+
+// side: "low" eller "high"
+function price(id, side) {
+  if (id === COINS) return { p: 1 };
+  if (COMPONENTS[id]) return compSources(id, side)[0] ?? null;
+  const d = prices[id];
+  return d?.[side] != null ? { p: d[side], t: d[side + "Time"] } : null;
+}
+
+// Kildene til en komponent sortert etter pris per komponent på valgt side (billigst først)
+function compSources(id, side) {
+  return COMPONENTS[id].src.map(([name, sid, n]) => {
+    const d = prices[sid];
+    return d?.[side] != null ? { name, id: sid, n, p: d[side] / n, t: d[side + "Time"] } : null;
+  }).filter(Boolean).sort((a, b) => a.p - b.p);
+}
+
+function calc([item, path, mats, out]) {
+  const buySide = mode === "offer" ? "low" : "high";
+  const sellSide = mode === "offer" ? "high" : "low";
+  let missing = false, cost = 0;
+  const lines = mats.map(([name, id, qty]) => {
+    const r = price(id, buySide);
+    if (!r) missing = true;
+    const v = (r?.p ?? 0) * qty; cost += v;
+    return { name, id, qty, unit: r?.p, value: v, t: r?.t };
+  });
+  let revenue = 0, tax = 0;
+  const outs = outsOf(out).map(([name, id, qty]) => {
+    const o = price(id, sellSide);
+    if (!o) missing = true;
+    const v = (o?.p ?? 0) * qty; revenue += v; tax += taxOf(o?.p, qty);
+    return { name, id, qty, unit: o?.p, value: v, t: o?.t };
+  });
+  return { item, url: W + path, lines, outs, cost, revenue, tax, profit: revenue - tax - cost, missing };
+}
+const compute = () => TABS[tab].list.map(calc);
+
+// Prisinfo for én vare (vises når man trykker på en materiallinje)
+function matInfo(l, isOut) {
+  const hi = price(l.id, "high"), lo = price(l.id, "low");
+  const margin = hi && lo ? hi.p - lo.p - taxOf(hi.p, 1) : null;
+  const comp = COMPONENTS[l.id];
+  const buySide = mode === "offer" ? "low" : "high";
+  const srcId = comp ? (compSources(l.id, buySide)[0]?.id ?? comp.src[0][1]) : l.id;
+  let h = `<div class="info-box"><dl>
+    <div><dt>Insta-kjøp (høy)</dt><dd>${gp(hi?.p)} <span class="age">${ago(hi?.t)}</span></dd></div>
+    <div><dt>Insta-salg (lav)</dt><dd>${gp(lo?.p)} <span class="age">${ago(lo?.t)}</span></dd></div>
+    ${comp ? "" : `<div><dt>Flip-margin etter skatt</dt><dd class="${margin == null ? "" : margin >= 0 ? "pos" : "neg"}">${gp(margin)}</dd></div>`}
+    <div><dt>${isOut ? "Salg" : "Kost"} i oppskrift</dt><dd>${l.qty.toLocaleString("nb-NO")} × ${gp(l.unit)} = ${gp(l.value)}</dd></div>
+  </dl>`;
+  if (comp) {
+    const best = compSources(l.id, buySide)[0];
+    const row = ([name, id, n]) => {
+      const d = prices[id] ?? {}, per = d[buySide] != null ? d[buySide] / n : null;
+      return `<tr class="${best?.id === id ? "best" : ""}"><td>${esc(name)}${best?.id === id ? ' <span class="tag">billigst</span>' : ""}</td><td class="n">${n}</td>
+        <td class="n">${gp(d.low)} <span class="age">${ago(d.lowTime)}</span></td><td class="n">${gp(d.high)} <span class="age">${ago(d.highTime)}</span></td>
+        <td class="n">${gp(per)}</td><td class="n">${gp(per == null ? null : per * l.qty)}</td></tr>`;
+    };
+    h += `<p><b>Handles ikke på GE – bryt ned en av disse.</b> ${esc(comp.how)} Pris per komponent bruker ${buySide === "low" ? "lav" : "høy"} pris (${mode === "offer" ? "tilbud" : "insta"}).</p>
+      <table class="src"><thead><tr><th>Bryt ned</th><th class="n">Gir</th><th class="n">Lav</th><th class="n">Høy</th><th class="n">Per stk</th><th class="n">For ${l.qty} stk</th></tr></thead>
+      <tbody>${comp.src.map(row).join("")}</tbody></table>`;
+  }
+  const rec = !isOut && byOut.get(l.id);
+  if (rec) {
+    const c = calc(rec), per = c.cost / c.outs[0].qty, diff = (l.unit ?? 0) - per;
+    h += `<p><b>Kan lages selv:</b> ${gp(per)} gp/stk – ${diff >= 0 ? `<span class="pos">${gp(diff)} billigere</span>` : `<span class="neg">${gp(-diff)} dyrere</span>`} enn å kjøpe.</p>
+      <ul>${c.lines.map(m => `<li>${esc(m.name)}: ${m.qty.toLocaleString("nb-NO")} × ${gp(m.unit)} = ${gp(m.value)}</li>`).join("")}</ul>`;
+  }
+  h += `<a href="https://prices.runescape.wiki/osrs/item/${srcId}" target="_blank" rel="noopener">Prisgraf ↗</a>`;
+  h += `<a href="${W}Special:Lookup?type=item&amp;id=${srcId}" target="_blank" rel="noopener">Wiki ↗</a></div>`;
+  return h;
+}
+
+// Sett: [navn, sett-id, deler [navn, id]]
+const SETT = [
+  ["Torva armour set", 31145, [["Torva full helm",26382],["Torva platebody",26384],["Torva platelegs",26386]]],
+  ["Inquisitor's armour set", 24488, [["Inquisitor's great helm",24419],["Inquisitor's hauberk",24420],["Inquisitor's plateskirt",24421]]],
+  ["Ancestral robes set", 21049, [["Ancestral hat",21018],["Ancestral robe top",21021],["Ancestral robe bottom",21024]]],
+  ["Masori armour set (f)", 27355, [["Masori mask (f)",27235],["Masori body (f)",27238],["Masori chaps (f)",27241]]],
+  ["Virtus armour set", 31148, [["Virtus mask",26241],["Virtus robe top",26243],["Virtus robe bottom",26245]]],
+  ["Justiciar armour set", 22438, [["Justiciar faceguard",22326],["Justiciar chestguard",22327],["Justiciar legguards",22328]]],
+];
+let har = {}; try { har = JSON.parse(store.get("osrs-har", "{}")) || {}; } catch {}
+const settHist = {};
+
+function settCalc([name, id, deler]) {
+  const buySide = mode === "offer" ? "low" : "high", sellSide = mode === "offer" ? "high" : "low";
+  const s = price(id, sellSide), netto = p => p - taxOf(p, 1);
+  const parts = deler.map(([n, pid]) => {
+    const kj = price(pid, buySide), sg = price(pid, sellSide), rec = byOut.get(pid), c = rec ? calc(rec) : null;
+    const lag = c && !c.missing ? c.cost : null, kjop = kj?.p ?? null;
+    const billigst = lag != null && (kjop == null || lag < kjop) ? "lag" : "kjøp";
+    return { name: n, id: pid, har: har[pid] || 0, kost: billigst === "lag" ? lag : kjop, billigst, kjop, lag, salg: sg?.p ?? null, netto: sg ? netto(sg.p) : 0, skatt: sg ? taxOf(sg.p, 1) : 0 };
+  });
+  const missing = !s || parts.some(p => p.kost == null || p.salg == null);
+  const settNetto = s ? netto(s.p) : 0, settSkatt = s ? taxOf(s.p, 1) : 0, sum = k => parts.reduce((t, p) => t + p[k], 0);
+  const forskjell = settNetto - sum("netto"), hele = Math.min(...parts.map(p => p.har));
+  const rest = parts.filter(p => p.har > hele), mangler = parts.filter(p => p.har === hele);
+  const kost = mangler.reduce((t, p) => t + (p.kost || 0), 0);
+  // verdien av deler du eier = det du ellers ville fått for dem enkeltvis
+  const neste = settNetto - kost - rest.reduce((t, p) => t + p.netto, 0);
+  return { name, id, parts, missing, settPris: s?.p, settNetto, settSkatt, delNetto: sum("netto"), delSkatt: sum("skatt"), forskjell, hele, rest, mangler, kost, neste, profit: hele > 0 ? hele * forskjell : neste };
+}
+
+async function lastSettHist(s) {
+  const k = s[1]; if (settHist[k]) return; settHist[k] = { laster: true };
+  try {
+    const A = "https://prices.runescape.wiki/api/v2/osrs/timeseries?lookback=30d&id=", ser = [];
+    for (const i of [k, ...s[2].map(d => d[1])]) { const res = await fetch(A + i); if (!res.ok) throw 0; ser.push((await res.json()).data); }
+    const n = Math.min(...ser.map(x => x.length)), ut = {};
+    for (const key of ["avgHighPrice", "avgLowPrice"]) {
+      const v = [];
+      for (let i = n; i > 0; i--) { const z = ser.map(x => x[x.length - i][key]); if (z.every(Boolean)) v.push(z.map(p => p - taxOf(p, 1)).reduce((t, p, j) => j ? t - p : p, 0)); }
+      v.sort((a, b) => a - b); ut[key] = v.length ? { median: v[v.length >> 1], pluss: v.filter(x => x > 0).length / v.length } : null;
+    }
+    const uke = ser[0].slice(-28); ut.volum = Math.round(uke.reduce((t, x) => t + x.highPriceVolume + x.lowPriceVolume, 0) / 7);
+    settHist[k] = ut;
+  } catch { settHist[k] = { feil: true }; }
+  if (tab === "sett") render();
+}
+
+function renderSett() {
+  const list = $("list"); if (list.contains(document.activeElement) && document.activeElement.matches(".har")) return;
+  const rows = SETT.map(s => ({ s, ...settCalc(s) }));
+  rows.sort(sort === "profit" ? (a, b) => b.profit - a.profit : (a, b) => a.name.localeCompare(b.name));
+  list.replaceChildren(...rows.map(r => {
+    const li = document.createElement("li"), on = open.has(r.name), pst = r.kost ? r.neste / r.kost * 100 : 0; li.className = "row";
+    const sub = r.hele > 0 ? `Du har ${r.hele} hele sett. ${r.forskjell >= 0 ? "Selg som sett" : "Selg delene enkeltvis"}`
+      : r.rest.length ? `Mangler ${r.mangler.map(p => p.name).join(" og ")} · ${gp(r.kost)}`
+      : `Kost ${gp(r.kost)} · Salg ${gp(r.settPris)} · ${pst.toFixed(1).replace(".", ",")} %`;
+    li.innerHTML = `<button aria-expanded="${on}"><span class="name"><span class="chev">${on ? "▾" : "▸"}</span>${esc(r.name)}${r.missing ? '<span class="flag">mangler pris</span>' : ""}</span>
+      <span class="profit ${r.profit >= 0 ? "pos" : "neg"}">${short(r.profit)}<small>${gp(r.profit)} gp</small></span><span class="sub">${esc(sub)}</span></button>`;
+    li.firstChild.onclick = () => { on ? open.delete(r.name) : open.add(r.name); render(); };
+    if (on) {
+      lastSettHist(r.s);
+      const h = settHist[r.id], m = h?.[mode === "offer" ? "avgHighPrice" : "avgLowPrice"], fm = x => `<span class="${x >= 0 ? "pos" : "neg"}">${short(x)}</span>`;
+      const d = document.createElement("div"); d.className = "detail";
+      d.innerHTML = `<table><thead><tr><th>Del</th><th class="n">Har</th><th class="n">Billigst</th><th class="n">Selges for</th></tr></thead><tbody>
+        ${r.parts.map(p => `<tr><td>${esc(p.name)}</td><td class="n"><input class="har" type="number" min="0" max="99" inputmode="numeric" data-id="${p.id}" value="${p.har}" aria-label="Antall ${esc(p.name)} du har"></td>
+          <td class="n">${gp(p.kost)}<br><span class="age">${p.billigst}${p.lag != null && p.kjop != null ? ", spart " + short(Math.abs(p.kjop - p.lag)).slice(1) : ""}</span></td><td class="n">${gp(p.salg)}<br><span class="age">skatt ${short(p.skatt).slice(1)}</span></td></tr>`).join("")}
+        <tr class="out"><td>Hele settet</td><td></td><td></td><td class="n">${gp(r.settPris)}<br><span class="age">skatt ${short(r.settSkatt).slice(1)}</span></td></tr></tbody></table>
+        <div class="raad"><p><b>${r.forskjell >= 0 ? "Har du alle delene: selg som sett." : "Har du alle delene: selg dem enkeltvis akkurat nå."}</b></p>
+          <p>Enkeltvis ${gp(r.delNetto)}, som sett ${gp(r.settNetto)} etter skatt: ${fm(r.forskjell)} per sett. Skatt spart: ${gp(Math.max(0, r.delSkatt - r.settSkatt))}.</p>
+          <p>${!h || h.laster ? "Henter historikk …" : h.feil || !m ? "Fikk ikke hentet historikk." : `Vanlig forskjell siste 30 dager: ${fm(m.median)}. Sett var best ${Math.round(m.pluss * 100)} % av tiden. Ca. ${h.volum} sett handles per døgn.`}</p>
+          ${r.rest.length || !r.hele ? `<p><b>${r.hele || r.rest.length ? "Neste sett:" : "Lage fra bunnen:"}</b> skaff ${r.mangler.map(p => `${esc(p.name)} (${p.billigst})`).join(", ")} for ${gp(r.kost)}. ${r.rest.length ? "Gevinst mot å selge det du har enkeltvis" : "Profitt"}: ${fm(r.neste)}.</p>` : ""}</div>
+        <a href="https://prices.runescape.wiki/osrs/item/${r.id}" target="_blank" rel="noopener">Prisgraf for settet ↗</a>`;
+      d.querySelectorAll(".har").forEach(i => i.onchange = () => { const v = Math.max(0, Math.min(99, Math.floor(+i.value) || 0)); if (v) har[i.dataset.id] = v; else delete har[i.dataset.id]; store.set("osrs-har", JSON.stringify(har)); i.blur(); render(); });
+      li.append(d);
+    }
+    return li;
+  }));
+}
+
+function render() {
+  $("mode-offer").setAttribute("aria-pressed", mode === "offer");
+  $("mode-insta").setAttribute("aria-pressed", mode === "insta");
+  $("sort-profit").setAttribute("aria-pressed", sort === "profit");
+  $("sort-name").setAttribute("aria-pressed", sort === "name");
+  for (const k in TABS) $("tab-" + k).setAttribute("aria-selected", tab === k);
+  $("title").textContent = TABS[tab].title;
+  $("chart").hidden = tab !== "zulrah";
+  if (tab === "zulrah") series ? drawChart() : loadSeries();
+  $("hint").textContent = (mode === "offer"
+    ? "Tilbud: materialer kjøpt til lav pris, ferdig vare solgt til høy pris (samme som Excel-arket)."
+    : "Insta: materialer insta-kjøpt til høy pris, ferdig vare insta-solgt til lav pris.")
+    + (TABS[tab].note ? " " + TABS[tab].note : "");
+  if (!prices) return;
+  if (tab === "sett") return renderSett();
+  const rows = compute();
+  rows.sort(sort === "profit" ? (a, b) => b.profit - a.profit : (a, b) => a.item.localeCompare(b.item));
+  const list = $("list");
+  list.replaceChildren(...rows.map(r => {
+    const li = document.createElement("li"); li.className = "row";
+    const btn = document.createElement("button");
+    btn.setAttribute("aria-expanded", open.has(r.item));
+    btn.innerHTML = `<span class="name"><span class="chev">${open.has(r.item) ? "▾" : "▸"}</span><span></span></span>
+      <span class="profit ${r.profit >= 0 ? "pos" : "neg"}">${short(r.profit)}<small>${gp(r.profit)} gp</small></span>
+      <span class="sub">Kost ${gp(r.cost)} · Salg ${gp(r.revenue)}</span>`;
+    btn.querySelector(".name span:last-child").textContent = r.item;
+    if (r.missing) btn.querySelector(".name").insertAdjacentHTML("beforeend", '<span class="flag">mangler pris</span>');
+    btn.onclick = () => { open.has(r.item) ? open.delete(r.item) : open.add(r.item); render(); };
+    li.append(btn);
+    if (open.has(r.item)) {
+      const d = document.createElement("div"); d.className = "detail";
+      const tr = (l, i, isOut) => {
+        const key = r.item + "|" + i, on = openMat.has(key);
+        return `<tr class="mat ${isOut ? "out" : ""}" data-key="${esc(key)}" tabindex="0" role="button" aria-expanded="${on}">
+          <td><span class="chev">${on ? "▾" : "▸"}</span>${esc(l.name)}</td><td class="n">${l.qty.toLocaleString("nb-NO")}×</td>
+          <td class="n">${gp(l.unit)} <span class="age">${ago(l.t)}</span></td><td class="n">${gp(l.value)}</td></tr>`
+          + (on ? `<tr class="info"><td colspan="4">${matInfo(l, isOut)}</td></tr>` : "");
+      };
+      d.innerHTML = `<table><thead><tr><th>Vare <span class="age">(trykk for priser)</span></th><th class="n">Ant.</th><th class="n">Pris</th><th class="n">Sum</th></tr></thead><tbody>
+        ${r.lines.map((l, i) => tr(l, i, false)).join("")}${r.outs.map((o, i) => tr(o, r.lines.length + i, true)).join("")}
+        <tr><td>GE-skatt</td><td></td><td></td><td class="n neg">−${gp(r.tax)}</td></tr></tbody></table>
+        <a href="${esc(r.url)}" target="_blank" rel="noopener">Åpne på wikien ↗</a>`;
+      const toggle = t => {
+        const k = t.dataset.key; openMat.has(k) ? openMat.delete(k) : openMat.add(k); render();
+        document.querySelector(`tr.mat[data-key="${CSS.escape(k)}"]`)?.focus();
+      };
+      d.onclick = e => { const t = e.target.closest("tr.mat"); if (t && !e.target.closest("a")) toggle(t); };
+      d.onkeydown = e => { const t = e.target.closest("tr.mat"); if (t && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggle(t); } };
+      li.append(d);
+    }
+    return li;
+  }));
+}
+
+// Prisgraf for Zulrah's scales (5-min snitt fra wikien, siste 3 timer)
+const TS_API = "https://prices.runescape.wiki/api/v1/osrs/timeseries?timestep=5m&id=" + SCALES[1];
+let series = null, seriesAt = 0, seriesLoading = false;
+
+async function loadSeries(force) {
+  if (seriesLoading || (!force && Date.now() - seriesAt < 60000)) return;
+  seriesLoading = true;
+  try {
+    const res = await fetch(TS_API, { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const from = Date.now() / 1000 - 3 * 3600;
+    series = (await res.json()).data.filter(d => d.timestamp >= from);
+    seriesAt = Date.now();
+  } catch (e) {
+    if (!series) $("chart-plot").innerHTML = `<div class="chart-msg">Fikk ikke hentet prishistorikk (${esc(e.message)}).</div>`;
+  } finally { seriesLoading = false; }
+  drawChart();
+}
+
+function drawChart() {
+  if (tab !== "zulrah" || !series) return;
+  const plot = $("chart-plot");
+  const pts = series.filter(d => d.avgHighPrice != null || d.avgLowPrice != null);
+  if (pts.length < 2) { plot.innerHTML = '<div class="chart-msg">For lite handel siste 3 timer.</div>'; return; }
+  const Wd = plot.clientWidth || 600, H = 170, L = 34, R = 34, T = 8, B = 18;
+  const t0 = pts[0].timestamp, t1 = pts[pts.length - 1].timestamp;
+  const vals = pts.flatMap(d => [d.avgHighPrice, d.avgLowPrice]).filter(v => v != null);
+  let lo = Math.min(...vals), hi = Math.max(...vals);
+  const pad = Math.max(1, Math.ceil((hi - lo) * 0.15)); lo -= pad; hi += pad;
+  const x = t => L + (t - t0) / (t1 - t0 || 1) * (Wd - L - R);
+  const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+  const step = Math.max(1, Math.ceil((hi - lo) / 4));
+  const yt = []; for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) yt.push(v);
+  const hhmm = t => new Date(t * 1000).toLocaleTimeString("nb-NO", { hour: "2-digit", minute: "2-digit" });
+  const xt = []; for (let t = Math.ceil(t0 / 1800) * 1800; t <= t1; t += 1800) xt.push(t);
+  const path = k => { let s = "", pen = false;
+    for (const d of pts) { if (d[k] == null) { pen = false; continue; } s += (pen ? "L" : "M") + x(d.timestamp).toFixed(1) + "," + y(d[k]).toFixed(1); pen = true; }
+    return s; };
+  const last = k => [...pts].reverse().find(d => d[k] != null);
+  const lh = last("avgHighPrice"), ll = last("avgLowPrice");
+  // Endeetiketter, skjøvet fra hverandre hvis de kolliderer
+  let yh = y(lh.avgHighPrice), yl = y(ll.avgLowPrice);
+  if (yl - yh < 11) { const m = (yh + yl) / 2; yh = m - 5.5; yl = m + 5.5; }
+  plot.innerHTML = `<svg viewBox="0 0 ${Wd} ${H}" role="img" aria-label="Prisgraf for Zulrah's scales siste 3 timer">
+    <g class="grid">${yt.map(v => `<line x1="${L}" x2="${Wd - R}" y1="${y(v)}" y2="${y(v)}"/>`).join("")}</g>
+    <g class="ax">${yt.map(v => `<text x="${L - 6}" y="${y(v) + 3}" text-anchor="end">${v}</text>`).join("")}
+      ${xt.map(t => `<text x="${x(t)}" y="${H - 4}" text-anchor="middle">${hhmm(t)}</text>`).join("")}</g>
+    <path class="ln" d="${path("avgHighPrice")}" stroke="var(--s-high)"/>
+    <path class="ln" d="${path("avgLowPrice")}" stroke="var(--s-low)"/>
+    <text class="lbl" x="${Wd - R + 4}" y="${yh + 3}">${lh.avgHighPrice}</text>
+    <text class="lbl" x="${Wd - R + 4}" y="${yl + 3}">${ll.avgLowPrice}</text>
+    <g class="hover" hidden><line class="xh" y1="${T}" y2="${H - B}"/><circle class="dotm" r="4" fill="var(--s-high)"/><circle class="dotm" r="4" fill="var(--s-low)"/></g>
+    <rect x="${L}" y="0" width="${Wd - L - R}" height="${H}" fill="transparent"/>
+  </svg><div class="tip" hidden></div>`;
+  const svg = plot.querySelector("svg"), g = svg.querySelector(".hover"), tip = plot.querySelector(".tip");
+  const [xh, ch, cl] = g.children;
+  const move = e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * Wd / r.width;
+    const d = pts.reduce((a, b) => Math.abs(x(b.timestamp) - px) < Math.abs(x(a.timestamp) - px) ? b : a);
+    const cx = x(d.timestamp);
+    xh.setAttribute("x1", cx); xh.setAttribute("x2", cx);
+    for (const [c, k] of [[ch, "avgHighPrice"], [cl, "avgLowPrice"]]) {
+      c.style.display = d[k] == null ? "none" : ""; if (d[k] != null) { c.setAttribute("cx", cx); c.setAttribute("cy", y(d[k])); }
+    }
+    g.hidden = false; tip.hidden = false;
+    tip.innerHTML = `<b>${hhmm(d.timestamp)}</b><br><span class="k">Høy</span> ${gp(d.avgHighPrice)} <span class="k">· ${gp(d.highPriceVolume)} stk</span><br><span class="k">Lav</span> ${gp(d.avgLowPrice)} <span class="k">· ${gp(d.lowPriceVolume)} stk</span>`;
+    const left = cx * r.width / Wd;
+    tip.style.left = Math.min(Math.max(0, left + 10 + tip.offsetWidth > r.width ? left - tip.offsetWidth - 10 : left + 10), r.width - tip.offsetWidth) + "px";
+  };
+  svg.onpointermove = move; svg.onpointerdown = move;
+  svg.onpointerleave = () => { g.hidden = true; tip.hidden = true; };
+}
+
+function setStatus() {
+  if (!fetchedAt) return;
+  const s = Math.round((Date.now() - fetchedAt) / 1000);
+  $("status").textContent = "Oppdatert " + (s < 10 ? "akkurat nå" : s < 60 ? s + " s siden" : Math.floor(s / 60) + " min siden");
+}
+
+async function load() {
+  if (loading) return;
+  loading = true; $("refresh").disabled = true;
+  try {
+    const res = await fetch(API, { cache: "no-store" });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    prices = (await res.json()).data;
+    fetchedAt = Date.now();
+    $("error").hidden = true; $("dot").className = "dot live";
+    setStatus(); render();
+    if (tab === "zulrah") loadSeries(true);
+  } catch (e) {
+    $("dot").className = "dot err";
+    $("error").hidden = false;
+    $("error").textContent = "Fikk ikke hentet priser (" + e.message + "). Sjekk nettforbindelsen og trykk Oppdater." + (prices ? " Viser forrige priser." : "");
+    if (!fetchedAt) $("status").textContent = "Ingen priser";
+  } finally { loading = false; $("refresh").disabled = false; }
+}
+
+$("mode-offer").onclick = () => { mode = "offer"; store.set("osrs-mode", mode); render(); };
+$("mode-insta").onclick = () => { mode = "insta"; store.set("osrs-mode", mode); render(); };
+$("sort-profit").onclick = () => { sort = "profit"; store.set("osrs-sort", sort); render(); };
+$("sort-name").onclick = () => { sort = "name"; store.set("osrs-sort", sort); render(); };
+for (const k in TABS) $("tab-" + k).onclick = () => { tab = k; store.set("osrs-tab", tab); history.replaceState(null, "", "#" + k); render(); };
+$("refresh").onclick = load;
+window.addEventListener("resize", drawChart);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - (fetchedAt || 0) > 30000) load(); });
+setInterval(() => { if (!document.hidden) load(); }, 60000);
+setInterval(setStatus, 5000);
+render(); load();
+</script>
+</body>
+</html>
