@@ -150,9 +150,16 @@ async function choose(map, now) {
 }
 const N = x => Math.round(x).toLocaleString("nb-NO"), g = x => { const a = Math.abs(x), d = v => v.toLocaleString("nb-NO", { maximumFractionDigits: v < 100 ? 1 : 0 }); return (x < 0 ? "−" : "") + (a >= 1e6 ? d(a / 1e6) + "M" : a >= 1e3 ? d(a / 1e3) + "K" : N(a)); };
 const P = x => (x * 100).toLocaleString("nb-NO", { maximumFractionDigits: 1 }) + " %", hh = h => String(h % 24).padStart(2, "0"), DN = ["mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag", "søndag"];
+// knapp under varselet som åpner fersk salgspris
+const SIDE = `https://${REPO.split("/")[0]}.github.io/${REPO.split("/")[1]}/salg.html`;
+function pakk(E) {
+  const b = E.filter(e => e.salg).map(e => ({ type: 2, style: 5, label: `Ny salgspris: ${e.salg.navn}`.slice(0, 80), url: `${SIDE}?id=${e.salg.id}&k=${Math.round(e.salg.k)}&n=${e.salg.n}&t=${Math.round(e.salg.t)}` })), rows = [];
+  for (let i = 0; i < b.length; i += 5) rows.push({ type: 1, components: b.slice(i, i + 5) });
+  return { embeds: E.map(({ salg, ...e }) => e), ...(rows.length ? { components: rows } : {}) };
+}
 async function discord(body) {
   if (!HOOK) { console.log("Ingen DISCORD_WEBHOOK:", JSON.stringify(body)); return false; }
-  for (let i = 0; i < 3; i++) { try { const r = await fetch(HOOK, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "Flip-varsler", allowed_mentions: { parse: [] }, ...body }) }); if (r.ok) return true; if (r.status !== 429) { console.error("Discord svarte", r.status); return false; } await sleep(2000 * (i + 1)); } catch (e) { console.error("Discord feilet", e.message); await sleep(1000); } }
+  for (let i = 0; i < 3; i++) { try { const r = await fetch(HOOK + (body.components ? "?with_components=true" : ""), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: "Flip-varsler", allowed_mentions: { parse: [] }, ...body }) }); if (r.ok) return true; if (r.status === 400 && body.components) { const { components, ...uten } = body; return discord(uten); } if (r.status !== 429) { console.error("Discord svarte", r.status); return false; } await sleep(2000 * (i + 1)); } catch (e) { console.error("Discord feilet", e.message); await sleep(1000); } }
   return false;
 }
 const link = id => `https://prices.runescape.wiki/osrs/item/${id}`;
@@ -233,7 +240,7 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
     const o = cur.get(id), hi = o?.hi || s.target;
     if (e.side === "k") {
       s.k = tell(s.k, e); s.fill ||= e.t;
-      if (e.done) E.push({ title: `KJØPT: ${s.name}`, url: link(id), color: 0x5aa9e6, description: `${N(e.n)} stk er kjøpt. Legg dem ut for ${N(s.target)}. Prisen er nå ${N(hi)}.` });
+      if (e.done) E.push({ salg: { id, navn: s.name, k: s.buy, n: sum(s.k), t: s.fill }, title: `KJØPT: ${s.name}`, url: link(id), color: 0x5aa9e6, description: `${N(e.n)} stk er kjøpt. Legg dem ut for ${N(s.target)}. Prisen er nå ${N(hi)}.` });
     } else {
       s.s = tell(s.s, e); const sold = sum(s.s), got = Math.max(sum(s.k), sold);
       if (e.done && sold >= got) {
@@ -253,8 +260,8 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
       if (!o?.lo) continue;
       // senk målet når markedet faller, men aldri under det som går i pluss etter skatt
       s.target = Math.min(s.target, Math.max(o.target || 0, Math.ceil(Math.min(s.buy / .98, s.buy + 5e6) * 1.003)));
-      if (!s.told && now > s.fill + 300 && o.hi >= s.target) { s.told = 1; E.push({ title: `SELG: ${s.name}`, url: link(s.id), color: 0x5fbf77, description: `Målprisen er nådd. Selg ${N(left)} stk for ${N(s.target)} eller mer (nå ${N(o.hi)}).` }); }
-      else if (!s.late && !s.told && now - s.fill > 4 * DAY) { s.late = 1; E.push({ title: `VURDER SALG: ${s.name}`, url: link(s.id), color: 0xe08a4a, description: `Du har hatt ${N(left)} stk i 4 dager uten at målprisen ble nådd. Selger du nå for ${N(o.lo)}, blir resultatet anslagsvis ${g((net(o.lo, s.name) - s.buy) * left)}.` }); }
+      if (!s.told && now > s.fill + 300 && o.hi >= s.target) { s.told = 1; E.push({ salg: { id: s.id, navn: s.name, k: s.buy, n: left, t: s.fill }, title: `SELG: ${s.name}`, url: link(s.id), color: 0x5fbf77, description: `Målprisen er nådd. Selg ${N(left)} stk for ${N(s.target)} eller mer (nå ${N(o.hi)}).` }); }
+      else if (!s.late && !s.told && now - s.fill > 4 * DAY) { s.late = 1; E.push({ salg: { id: s.id, navn: s.name, k: s.buy, n: left, t: s.fill }, title: `VURDER SALG: ${s.name}`, url: link(s.id), color: 0xe08a4a, description: `Du har hatt ${N(left)} stk i 4 dager uten at målprisen ble nådd. Selger du nå for ${N(o.lo)}, blir resultatet anslagsvis ${g((net(o.lo, s.name) - s.buy) * left)}.` }); }
       continue;
     }
     const o = cur.get(s.id), name = byId.get(s.id)?.name || s.name; if (!o || !o.lo) { if (now - s.t > 5 * DAY) st.sig.splice(st.sig.indexOf(s), 1); continue; }
@@ -265,8 +272,8 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
     else if (s.fill && now - s.t > 4 * DAY) { const p = end(o.lo, "tid"); E.push({ title: `VURDER SALG: ${name}`, url: link(s.id), color: 0xe08a4a, description: `4 dager har gått uten at målprisen ble nådd. Selger du nå for ${N(o.lo)}, blir resultatet ${g(p)}.` }); }
   }
   const buys = items.filter(o => o.status === "kjop" && !st.sig.some(s => s.id === o.id) && now - (st.cool[o.id] || 0) > 12 * HR).sort((a, b) => b.profit - a.profit).slice(0, 5);
-  for (const o of buys) E.push(buyMsg(o));
-  let sent = true; for (let i = 0; i < E.length; i += 10) sent = await discord({ embeds: E.slice(i, i + 10) }) && sent;
+  for (const o of buys) E.push({ ...buyMsg(o), salg: { id: o.id, navn: o.name, k: o.lo, n: o.qty, t: now } });
+  let sent = true; for (let i = 0; i < E.length; i += 10) sent = await discord(pakk(E.slice(i, i + 10))) && sent;
   if (sent) for (const o of buys) st.sig.push({ id: o.id, name: o.name, t: now, buy: o.lo, target: o.target, qty: o.qty });
   if (!st.hello) st.hello = await discord({ content: `Boten er koblet til og følger ${ids.length} items. Kjøpsvarsler starter når den har hentet to uker med historikk, som regel innen en time.\n${ids.map(i => byId.get(i).name).join(", ")}`.slice(0, 1950) });
   const lz = oslo(now);
