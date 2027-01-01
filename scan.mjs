@@ -1,6 +1,6 @@
 // ===== DINE VALG =====
 const VALG = {
-  antall: 60,                 // hvor mange items som følges
+  antall: 100,                // hvor mange items som følges
   alltidMed: [                // disse følges alltid, skriv navnet nøyaktig som på GE
     "Dragon bones",
     "Superior dragon bones",
@@ -14,12 +14,13 @@ const VALG = {
     "Tumeken's shadow (uncharged)",
     "Saradomin brew(4)",
   ],
-  aldriMed: [],
+  aldriMed: ["Dragon nails"],
   cashPerItem: 60_000_000,    // maks du vil binde i ett item
   totalCash: 550_000_000,     // items som koster mer enn dette merkes i varselet
   minProfitt: 300_000,        // minste forventede profitt for et kjøpsvarsel
   minAvkastning: 1.5,         // prosent etter skatt
   minAvkastningDyre: 0.75,    // samme, for items over 100M
+  minHistorikk: 40,           // dager som må være hentet før et item kan varsles
   salgsniva: 0.35,            // lavere = selger raskere, 0.5 = midtprisen siste 14 dager
   kveldsoversikt: 22,         // klokkeslett i Norge, eller null for å slå av
   sak: 1,                     // nummeret på GitHub-saken som mobilen skriver til
@@ -95,6 +96,7 @@ export function backtest(H, name, minRoi) { // samme regel som varslene, uten å
 export function analyse(it, H, D, latest, now, V = VALG) {
   const real = H.filter(x => x.lo && x.hi), H28 = H.slice(-672), lows = H28.map(x => x.lo).filter(Boolean), highs = H28.map(x => x.hi).filter(Boolean);
   const o = { id: it.id, name: it.name, limit: it.limit, days: Math.round(real.length / 24) };
+  const klar = o.days >= 14 && H.filter(x => x.f !== false).length >= V.minHistorikk * 24;
   if (real.length < 24) return { ...o, status: "data" };
   const lastLo = H.findLast(x => x.lo).lo, lastHi = H.findLast(x => x.hi).hi;
   // siste handel brukes bare når den er fersk og stemmer med siste times snitt
@@ -116,9 +118,9 @@ export function analyse(it, H, D, latest, now, V = VALG) {
   o.ok = o.bt.n >= 2 && o.bt.mean > 0; o.even = EX.has(it.name.toLowerCase()) ? o.lo : Math.min(Math.ceil(o.lo / .98), o.lo + 5e6);
   // grensen den raske prisvakten ser etter mellom kjøringene
   const sl = [...lows].sort((a, b) => a - b), nt = net(o.target, it.name);
-  o.buyAt = o.days >= 14 && o.qty && fast >= -.05 && trend >= -.12 && o.ok ? Math.floor(Math.min(sl[Math.max(0, Math.floor(sl.length * .15) - 1)], nt / (1 + minRoi / 100), nt - V.minProfitt / o.qty)) : 0;
+  o.buyAt = klar && o.qty && fast >= -.05 && trend >= -.12 && o.ok ? Math.floor(Math.min(sl[Math.max(0, Math.floor(sl.length * .15) - 1)], nt / (1 + minRoi / 100), nt - V.minProfitt / o.qty)) : 0;
   o.ref = Math.round(lastLo);
-  o.status = o.days < 14 ? "data" : fast < -.05 || trend < -.12 ? "faller" : o.pct <= .15 && good && o.ok ? "kjop" : o.pctHi >= .85 ? "dyr" : o.pct <= .25 ? "billig" : "vent";
+  o.status = !klar ? "data" : fast < -.05 || trend < -.12 ? "faller" : o.pct <= .15 && good && o.ok ? "kjop" : o.pctHi >= .85 ? "dyr" : o.pct <= .25 ? "billig" : "vent";
   return o;
 }
 
@@ -216,7 +218,7 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
   const latest = (await get("/latest")).data, today = oslo(now).d, items = [];
   for (const i of ids) {
     if (st.week[i]?.d !== today) { try { st.week[i] = { d: today, D: (await get(`/timeseries?id=${i}&lookback=6m`)).data }; } catch (e) { console.error(e.message); } }
-    const H = []; for (let t = start; t <= end; t += HR) { const x = hist[t]?.[i]; H.push({ t, lo: x?.[0] || null, hi: x?.[1] || null, lv: x?.[2] || 0, hv: x?.[3] || 0 }); }
+    const H = []; for (let t = start; t <= end; t += HR) { const x = hist[t]?.[i]; H.push({ t, f: !!st.sets[hist[t]?.s]?.includes(i), lo: x?.[0] || null, hi: x?.[1] || null, lv: x?.[2] || 0, hv: x?.[3] || 0 }); }
     items.push({ ...analyse(byId.get(i), H, st.week[i]?.D || [], latest[i], now), H });
   }
   for (const k of Object.keys(st.week)) if (!ids.includes(+k)) delete st.week[k];
