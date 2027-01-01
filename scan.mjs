@@ -20,6 +20,7 @@ const VALG = {
   minProfitt: 300_000,        // minste forventede profitt for et kjøpsvarsel
   minAvkastning: 1.5,         // prosent etter skatt
   minAvkastningDyre: 0.75,    // samme, for items over 100M
+  salgsniva: 0.35,            // lavere = selger raskere, 0.5 = midtprisen siste 14 dager
   kveldsoversikt: 22,         // klokkeslett i Norge, eller null for å slå av
   sak: 1,                     // nummeret på GitHub-saken som mobilen skriver til
 };
@@ -77,19 +78,19 @@ export function weekly(D) { // D: dager {timestamp,avgLowPrice,avgHighPrice}, 0 
   return { lo: avgRows(l, 7), hi: avgRows(u, 7), buy: pattern(l, -1, 1), sell: pattern(u, 1, 1) };
 }
 export function backtest(H, name, minRoi) { // samme regel som varslene, uten å se fremover
-  const W = 336, r = []; let i = W;
+  const W = 336, r = [], T = []; let i = W;
   while (i < H.length - 24) {
     const x = H[i]; if (!x.lo) { i++; continue; }
     const w = H.slice(i - W, i), lo = w.map(a => a.lo).filter(Boolean), hi = w.map(a => a.hi).filter(Boolean);
     if (lo.length < W * .6 || hi.length < W * .6) { i++; continue; }
-    const target = Math.floor(quant(hi, .5)), p = x.lo;
+    const target = Math.floor(quant(hi, VALG.salgsniva)), p = x.lo;
     if (rank(lo, p) > .15 || net(target, name) / p - 1 < minRoi) { i++; continue; }
     let e = null, last = p, j = i + 1;
     for (; j < H.length && j <= i + 96; j++) { if (H[j].lo) last = H[j].lo; if (H[j].hi >= target) { e = target; break; } }
     if (e === null && j >= H.length) break;
-    r.push(net(e ?? last, name) / p - 1); i = j + 1;
+    r.push(net(e ?? last, name) / p - 1); if (e !== null) T.push(j - i); i = j + 1;
   }
-  return { n: r.length, win: r.length ? r.filter(x => x > 0).length / r.length : null, mean: r.length ? mean(r) : null };
+  return { n: r.length, win: r.length ? r.filter(x => x > 0).length / r.length : null, mean: r.length ? mean(r) : null, hours: T.length ? Math.round(quant(T, .5)) : null };
 }
 export function analyse(it, H, D, latest, now, V = VALG) {
   const real = H.filter(x => x.lo && x.hi), H28 = H.slice(-672), lows = H28.map(x => x.lo).filter(Boolean), highs = H28.map(x => x.hi).filter(Boolean);
@@ -102,7 +103,7 @@ export function analyse(it, H, D, latest, now, V = VALG) {
   o.pct = rank(lows, o.lo); o.pctHi = rank(highs, o.hi);
   const dl = D.map(x => x.avgLowPrice).filter(Boolean); o.pct6m = dl.length > 60 ? rank(dl, o.lo) : null;
   o.range = [Math.round(quant(lows, .02)), Math.round(quant(highs, .98))];
-  const h14 = H.slice(-336).map(x => x.hi).filter(Boolean); o.target = Math.floor(quant(h14, .5));
+  const h14 = H.slice(-336).map(x => x.hi).filter(Boolean); o.target = Math.floor(quant(h14, VALG.salgsniva));
   o.hour = hourly(H); o.week = weekly(D); const minRoi = o.lo > 1e8 ? V.minAvkastningDyre : V.minAvkastning; o.bt = backtest(H, it.name, minRoi / 100);
   const vol = H.slice(-72).reduce((a, x) => a + Math.min(x.lv || 0, x.hv || 0), 0) / 3;
   o.qty = Math.floor(Math.min(it.limit * 2, vol * .1, V.cashPerItem / o.lo)); if (!o.qty && vol >= 5 && V.alltidMed.some(n => n.toLowerCase() === it.name.toLowerCase())) o.qty = 1; o.over = o.lo > V.totalCash; o.vol = Math.round(vol);
@@ -111,11 +112,13 @@ export function analyse(it, H, D, latest, now, V = VALG) {
   const trend = dl.length > 45 ? mean(dl.slice(-7)) / mean(dl.slice(-37, -7)) - 1 : 0;
   o.trend = trend; o.spark = []; for (let i = 0; i < H28.length; i += 6) { const v = H28.slice(i, i + 6).filter(x => x.lo && x.hi).map(x => (x.lo + x.hi) / 2); o.spark.push(v.length ? +mean(v).toPrecision(6) : null); }
   const good = o.roi * 100 >= minRoi && o.profit >= V.minProfitt;
+  // kjøpssignalet må ha gått i pluss minst to ganger før på samme item
+  o.ok = o.bt.n >= 2 && o.bt.mean > 0; o.even = EX.has(it.name.toLowerCase()) ? o.lo : Math.min(Math.ceil(o.lo / .98), o.lo + 5e6);
   // grensen den raske prisvakten ser etter mellom kjøringene
   const sl = [...lows].sort((a, b) => a - b), nt = net(o.target, it.name);
-  o.buyAt = o.days >= 14 && o.qty && fast >= -.05 && trend >= -.12 && !(o.bt.n >= 3 && o.bt.mean <= 0) ? Math.floor(Math.min(sl[Math.max(0, Math.floor(sl.length * .15) - 1)], nt / (1 + minRoi / 100), nt - V.minProfitt / o.qty)) : 0;
+  o.buyAt = o.days >= 14 && o.qty && fast >= -.05 && trend >= -.12 && o.ok ? Math.floor(Math.min(sl[Math.max(0, Math.floor(sl.length * .15) - 1)], nt / (1 + minRoi / 100), nt - V.minProfitt / o.qty)) : 0;
   o.ref = Math.round(lastLo);
-  o.status = o.days < 14 ? "data" : fast < -.05 || trend < -.12 ? "faller" : o.pct <= .15 && good && !(o.bt.n >= 3 && o.bt.mean <= 0) ? "kjop" : o.pctHi >= .85 ? "dyr" : o.pct <= .25 ? "billig" : "vent";
+  o.status = o.days < 14 ? "data" : fast < -.05 || trend < -.12 ? "faller" : o.pct <= .15 && good && o.ok ? "kjop" : o.pctHi >= .85 ? "dyr" : o.pct <= .25 ? "billig" : "vent";
   return o;
 }
 
@@ -155,7 +158,8 @@ function buyMsg(o) {
   const f = [{ name: "By", value: `${N(o.lo)} × ${N(o.qty)}`, inline: true }, { name: "Selg for", value: N(o.target), inline: true }, { name: "Mulig profitt", value: `${g(o.profit)} (${P(o.roi)})`, inline: true }];
   const l = [`Billigere enn ${Math.round((1 - o.pct) * 100)} % av de siste 28 dagene.`];
   if (o.pct6m != null) l.push(o.pct6m < .3 ? "Lav også mot siste halvår." : o.pct6m > .7 ? "Men høy mot siste halvår." : "Midt på treet mot siste halvår.");
-  if (o.bt.n) l.push(`Samme signal tidligere: ${Math.round(o.bt.win * o.bt.n)} av ${o.bt.n} ga profitt.`);
+  if (o.bt.n) l.push(`Samme signal tidligere: ${Math.round(o.bt.win * o.bt.n)} av ${o.bt.n} ga profitt${o.bt.hours ? `, og salget tok gjerne rundt ${o.bt.hours} timer` : ""}.`);
+  l.push(`Går i null ved salg for ${N(o.even)}.`);
   if (o.over) l.push("Koster mer enn cashen du har lagt inn.");
   const b = o.hour.buy, s = o.hour.sell; if (b?.sure) l.push(`Pleier å være billigst kl. ${hh(b.start)}–${hh(b.start + 3)}.`); if (s?.sure) l.push(`Pleier å være dyrest kl. ${hh(s.start)}–${hh(s.start + 3)}.`);
   return { title: `KJØP: ${o.name}`, url: link(o.id), color: 0x5aa9e6, description: l.join("\n"), fields: f };
@@ -233,7 +237,7 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
       if (e.done && sold >= got) {
         const price = Math.min(s.target, Math.max(hi, s.buy)), p = (net(price, s.name) - s.buy) * sold;
         st.log.unshift({ id, name: s.name, t: s.t, end: e.t, buy: s.buy, sell: price, profit: p, how: "ekte" }); st.sig.splice(st.sig.indexOf(s), 1); st.cool[id] = now;
-        const next = items.filter(x => !x.over && ["kjop", "billig"].includes(x.status) && x.id !== id && x.roi > .01 && x.profit > 0 && !(x.bt.n >= 3 && x.bt.mean <= 0) && !st.sig.some(q => q.id === x.id)).sort((a, b) => b.profit - a.profit)[0];
+        const next = items.filter(x => !x.over && ["kjop", "billig"].includes(x.status) && x.id !== id && x.roi > .01 && x.profit > 0 && x.ok && !st.sig.some(q => q.id === x.id)).sort((a, b) => b.profit - a.profit)[0];
         if (next) st.tips.push({ id: next.id, name: next.name, t: now, buy: next.lo, target: next.target, qty: next.qty });
         E.push({ title: `SOLGT: ${s.name}`, url: link(id), color: 0x5fbf77, description: `${N(sold)} stk solgt, anslått ${g(p)} etter skatt.\nEn slot er ledig. ${next ? `Neste forslag: **${next.name}**, by ${N(next.lo)} × ${N(next.qty)} og selg for ${N(next.target)}. Mulig ${g(next.profit)}.` : "Ingen av itemene er billige nok akkurat nå."}` });
       }
@@ -245,6 +249,8 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
       if (!s.k) { if (now - s.t > 1.5 * DAY) drop(); continue; }
       if (now - s.t > 21 * DAY) { drop(); continue; }
       if (!o?.lo) continue;
+      // senk målet når markedet faller, men aldri under det som går i pluss etter skatt
+      s.target = Math.min(s.target, Math.max(o.target || 0, Math.ceil(Math.min(s.buy / .98, s.buy + 5e6) * 1.003)));
       if (!s.told && now > s.fill + 300 && o.hi >= s.target) { s.told = 1; E.push({ title: `SELG: ${s.name}`, url: link(s.id), color: 0x5fbf77, description: `Målprisen er nådd. Selg ${N(left)} stk for ${N(s.target)} eller mer (nå ${N(o.hi)}).` }); }
       else if (!s.late && !s.told && now - s.fill > 4 * DAY) { s.late = 1; E.push({ title: `VURDER SALG: ${s.name}`, url: link(s.id), color: 0xe08a4a, description: `Du har hatt ${N(left)} stk i 4 dager uten at målprisen ble nådd. Selger du nå for ${N(o.lo)}, blir resultatet anslagsvis ${g((net(o.lo, s.name) - s.buy) * left)}.` }); }
       continue;
@@ -263,7 +269,7 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
   if (!st.hello) st.hello = await discord({ content: `Boten er koblet til og følger ${ids.length} items. Kjøpsvarsler starter når den har hentet to uker med historikk, som regel innen en time.\n${ids.map(i => byId.get(i).name).join(", ")}`.slice(0, 1950) });
   const lz = oslo(now);
   if (VALG.kveldsoversikt != null && lz.h >= VALG.kveldsoversikt && st.digest !== lz.d) {
-    const c = items.filter(o => !o.over && ["kjop", "billig", "vent"].includes(o.status) && o.pct <= .4 && o.roi > .01 && !(o.bt.n >= 3 && o.bt.mean <= 0)).sort((a, b) => b.profit - a.profit).slice(0, 6);
+    const c = items.filter(o => !o.over && ["kjop", "billig", "vent"].includes(o.status) && o.pct <= .4 && o.roi > .01 && o.ok).sort((a, b) => b.profit - a.profit).slice(0, 6);
     if (items.some(o => o.status !== "data") && await discord({ embeds: [{ title: "Bud å legge inn i kveld", color: 0xf0c04a, description: c.length ? c.map(o => `**${o.name}**: by ${N(o.lo)} × ${N(o.qty)}, selg for ${N(o.target)}. Mulig ${g(o.profit)}.`).join("\n") : "Ingen av itemene er billige nok i kveld." }] })) { st.digest = lz.d; for (const o of c) if (!st.sig.some(s => s.id === o.id)) { st.tips = st.tips.filter(x => x.id !== o.id); st.tips.push({ id: o.id, name: o.name, t: now, buy: o.lo, target: o.target, qty: o.qty }); } }
   }
   st.log = st.log.slice(0, 100);
