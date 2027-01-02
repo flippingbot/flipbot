@@ -16,13 +16,20 @@ const VALG = {
   ],
   aldriMed: ["Dragon nails"],
   cashPerItem: 60_000_000,    // maks du vil binde i ett item
-  totalCash: 550_000_000,     // items som koster mer enn dette merkes i varselet
+  totalCash: 600_000_000,     // items som koster mer enn dette merkes i varselet
   minProfitt: 300_000,        // minste forventede profitt for et kjøpsvarsel
   minAvkastning: 1.5,         // prosent etter skatt
   minAvkastningDyre: 0.75,    // samme, for items over 100M
   minHistorikk: 40,           // dager som må være hentet før et item kan varsles
   salgsniva: 0.35,            // lavere = selger raskere, 0.5 = midtprisen siste 14 dager
   kveldsoversikt: 22,         // klokkeslett i Norge, eller null for å slå av
+  creationProfitt: 1_000_000, // minste forventede profitt for et creation-varsel
+  creationAvkastning: 0.5,    // prosent etter skatt
+  creationCash: 450_000_000,  // maks du vil binde i én creation-flip
+  nyheter: [                  // kilder for nyhetsvarsler, [navn, adresse]
+    ["OSRS", "https://secure.runescape.com/m=news/latest_news.rss?oldschool=true"],
+    ["YouTube", "https://www.youtube.com/feeds/videos.xml?channel_id=UC0j1MpbiTFHYrUjOTwifW_w"],
+  ],
   sak: 1,                     // nummeret på GitHub-saken som mobilen skriver til
 };
 // =====================
@@ -202,6 +209,178 @@ async function fraMobil(st) { // bare kommentarer fra eieren av repoet teller
 const sum = x => (x?.acc || 0) + (x?.cur || 0);
 function tell(o, e) { o ??= { acc: 0, cur: 0 }; if (e.done) { o.acc += e.n; o.cur = 0; } else o.cur = e.n; return o; }
 
+/* ---------- creation: lag eller bryt ned ---------- */
+// [navn, materialer [id, antall], ferdige varer [id, antall]]
+const LAG = [
+  ["Hele Torva-settet av ødelagte deler", [[26376,1],[26378,1],[26380,1],[26394,5]], [[31145,1]]],
+  ["Hele Masori (f)-settet av vanlige deler", [[27226,1],[27229,1],[27232,1],[27269,8]], [[27355,1]]],
+  ["Hunters' sunlight crossbow", [[29168,1],[10156,1]], [[28869,1]]],
+  ["Saturated heart", [[20724,1],[27616,150000]], [[27641,1]]],
+  ["Dragon nails", [[31996,1]], [[31406,15]]],
+  ["Dragon hunter lance", [[22966,1],[11889,1]], [[22978,1]]],
+  ["Primordial boots", [[11840,1],[13231,1]], [[13239,1]]],
+  ["Eternal boots", [[6920,1],[13227,1]], [[13235,1]]],
+  ["Pegasian boots", [[2577,1],[13229,1]], [[13237,1]]],
+  ["Bryophyta's staff", [[1391,1],[22372,1]], [[22368,1]]],
+  ["Torva full helm", [[26376,1],[26394,1]], [[26382,1]]],
+  ["Torva platebody", [[26378,1],[26394,2]], [[26384,1]]],
+  ["Torva platelegs", [[26380,1],[26394,2]], [[26386,1]]],
+  ["Oathplate helm", [[30765,450],[30848,2520]], [[30750,1]]],
+  ["Oathplate chest", [[30765,450],[30848,2520]], [[30753,1]]],
+  ["Oathplate legs", [[30765,450],[30848,2520]], [[30756,1]]],
+  ["Hele Oathplate-settet", [[30765,1350],[30848,7560]], [[30744,1]]],
+  ["Twinflame staff", [[1391,1],[30628,1],[30631,1]], [[30634,1]]],
+  ["Masori mask (f)", [[27226,1],[27269,1]], [[27235,1]]],
+  ["Masori body (f)", [[27229,1],[27269,4]], [[27238,1]]],
+  ["Masori chaps (f)", [[27232,1],[27269,3]], [[27241,1]]],
+  ["Guardian boots", [[11836,1],[21730,1]], [[21733,1]]],
+  ["Zaryte crossbow", [[11785,1],[26372,1],[26231,250]], [[26374,1]]],
+  ["Burning claws", [[29574,2]], [[29577,1]]],
+  ["Webweaver bow (u)", [[22547,1],[27670,1]], [[27652,1]]],
+  ["Ursine chainmace (u)", [[22542,1],[27667,1]], [[27657,1]]],
+  ["Accursed sceptre (u)", [[22552,1],[27673,1]], [[27662,1]]],
+  ["Venator bow (uncharged)", [[27614,5]], [[27612,1]]],
+  ["Ring of suffering", [[19529,1],[6573,1],[2357,1],[564,1],[566,20],[565,20]], [[19550,1]]],
+  ["Necklace of anguish", [[19529,1],[6573,1],[2357,1],[564,1],[566,20],[565,20]], [[19547,1]]],
+  ["Tormented bracelet", [[19529,1],[6573,1],[2357,1],[564,1],[566,20],[565,20]], [[19544,1]]],
+  ["Amulet of torture", [[19529,1],[6573,1],[2357,1],[1759,1],[564,1],[566,20],[565,20]], [[19553,1]]],
+  ["Amulet of rancour", [[19553,1],[33534,1]], [[29801,1]]],
+  ["Necklace of rupture", [[19547,1],[33636,1]], [[33639,1]]],
+  ["Toxic staff (uncharged)", [[11791,1],[12932,1]], [[12902,1]]],
+  ["Justiciar armour set", [[22326,1],[22327,1],[22328,1]], [[22438,1]]],
+  ["Kodai wand", [[6914,1],[21043,1]], [[21006,1]]],
+  ["Bryt ned: Tanzanite fang", [[12922,1]], [[12934,20000]]],
+  ["Bryt ned: Toxic blowpipe (empty)", [[12924,1]], [[12934,20000]]],
+  ["Bryt ned: Serpentine visage", [[12927,1]], [[12934,20000]]],
+  ["Bryt ned: Serpentine helm (uncharged)", [[12929,1]], [[12934,20000]]],
+  ["Bryt ned: Magic fang", [[12932,1]], [[12934,20000]]],
+  ["Bryt ned: Toxic staff → SotD + Magic fang", [[12902,1]], [[11791,1],[12932,1]]],
+  ["Bryt ned: Toxic staff → SotD + skjell", [[12902,1]], [[11791,1],[12934,20000]]],
+  ["Bryt ned: Toxic trident → Trident + Magic fang", [[12900,1]], [[11908,1],[12932,1]]],
+  ["Bryt ned: Toxic trident → Trident + skjell", [[12900,1]], [[11908,1],[12934,20000]]],
+  ["Lag: Toxic blowpipe (empty)", [[12922,1]], [[12924,1]]],
+  ["Lag: Serpentine helm (uncharged)", [[12927,1]], [[12929,1]]],
+  ["Lag: Uncharged toxic trident", [[11908,1],[12932,1]], [[12900,1]]],
+];
+// deler som også kan lages av andre items: [id, antall deler du får]
+const KILDE = { 26394: [[11832, 3], [11834, 2]], 27269: [[11826, 1], [11828, 4], [11830, 3]] };
+
+/* Anbefalt bud på ett materiale. tak = prisen der hele flippen går i null.
+   Et salg til lav pris viser hva det høyeste budet var da. For items med få salg prøves flere påslag
+   mot siste uke, og det som gir mest forventet profitt (treff × det som er igjen av marginen) velges. */
+export function bud(S, last, tak, now) {
+  const A = S.filter(x => x.avgLowPrice), ny = A.filter(x => x.timestamp >= now - 72 * HR); if (A.length < 8 || ny.length < 2) return null;
+  const vol = ny.reduce((a, x) => a + x.lowPriceVolume, 0) / 3, tynn = vol < 150;
+  const ref = (t, n) => { const v = []; for (let i = A.length - 1; i >= 0 && v.length < n; i--) if (A[i].timestamp + HR <= t && (A[i].timestamp >= t - 12 * HR || !v.length)) v.push(A[i].avgLowPrice); return v.length ? Math.max(...v) : null; };
+  const fersk = last?.low && now - last.lowTime < 6 * HR && Math.abs(last.low / A.at(-1).avgLowPrice - 1) < .04 ? last.low : 0;
+  const r0 = n => Math.max(ref(now, n), n > 1 ? fersk : 0), r = fersk || ref(now, 1);
+  if (!tynn) return { bud: Math.round(r), siste: Math.round(r), vol, tynn };
+  const prov = (p, n) => { let k = 0, ok = 0; for (let t = A[0].timestamp + 12 * HR; t <= now - 12 * HR; t += HR) { const b = ref(t, n); if (!b) continue; k++; if (A.some(x => x.timestamp >= t && x.timestamp < t + 12 * HR && x.avgLowPrice <= b * (1 + p))) ok++; } return k ? ok / k : 0; };
+  let best = null;
+  // siste salg alene, eller det høyeste av de tre siste
+  for (const n of [1, 3]) for (const p of [.0005, .001, .002, .003, .004, .005, .0075, .01, .015]) {
+    const b = (n > 1 ? r0(n) : r) * (1 + p), igjen = tak - b; if (best && b - r > (tak - r) * .4) break; // spis aldri mer enn 40 % av marginen
+    const treff = prov(p, n), ev = treff * igjen; if (!best || ev > best.ev * 1.02) best = { ev, treff, b };
+  }
+  // tallet legges like over runde bud, der de andre ofte ligger
+  const steg = 10 ** Math.max(0, Math.floor(Math.log10(r)) - 4), maks = Math.floor(r + (tak - r) * .6), b = Math.min(Math.ceil(best.b / steg) * steg + Math.max(1, Math.round(steg / 90)), Math.max(maks, Math.round(r) + 1));
+  return { bud: b, siste: Math.round(r), treff: best.treff, maks, vol, tynn };
+}
+export async function creation(latest, byId, now, hent, V = VALG) {
+  const L = i => latest[i], navn = i => byId.get(i)?.name || String(i), c = [];
+  for (const [navnR, mats, outs] of LAG) {
+    if (![...mats, ...outs].every(([i]) => L(i)?.low && L(i)?.high && byId.has(i))) continue;
+    const inn = outs.reduce((a, [i, q]) => a + net(L(i).high, navn(i)) * q, 0), ut = mats.reduce((a, [i, q]) => a + Math.min(L(i).low, ...(KILDE[i] || []).map(([k, n]) => (L(k)?.low || Infinity) / n)) * q, 0);
+    if (inn > ut) c.push({ navnR, mats, outs, s: (inn - ut) * Math.min(Math.max(1, V.creationCash / ut), ...mats.map(([i, q]) => (byId.get(i).limit || 1e9) / q)) });
+  }
+  c.sort((a, b) => b.s - a.s); const cache = new Map(), R = [];
+  const serie = async i => { if (!cache.has(i)) cache.set(i, (await hent(`/timeseries?id=${i}&lookback=7d`)).data || []); return cache.get(i); };
+  for (const x of c.filter(x => x.s >= V.creationProfitt / 2).slice(0, 14)) {
+    const sel = []; let netto = 0, mangler = false;
+    for (const [i, q] of x.outs) {
+      const S = await serie(i), h = S.filter(r => r.avgHighPrice && r.timestamp >= now - 12 * HR), v = S.filter(r => r.timestamp >= now - 72 * HR).reduce((a, r) => a + r.highPriceVolume, 0) / 3;
+      if (h.length < 3) { mangler = true; break; }
+      const med = quant(h.map(r => r.avgHighPrice), .5), nå = now - L(i).highTime < 2 * HR ? L(i).high : med, p = Math.floor(Math.min(med, Math.max(nå, med * .97)));
+      sel.push({ id: i, navn: navn(i), q, pris: p, vol: v }); netto += net(p, navn(i)) * q;
+    }
+    if (mangler) continue;
+    // startpris per materiale, og billigste vei dit
+    const M = [];
+    for (const [i, q] of x.mats) {
+      let b = null;
+      for (const [k, n] of [[i, 1], ...(KILDE[i] || [])]) { if (!L(k)?.low) continue; const S = await serie(k), y = bud(S, L(k), Infinity, now); if (y && y.vol >= 3 && (!b || y.siste / n < b.y.siste / b.n * .99)) b = { k, n, y, S }; }
+      if (!b) { mangler = true; break; } M.push({ id: b.k, navn: navn(b.k), n: b.n, q, S: b.S, y: b.y });
+    }
+    if (mangler) continue;
+    const sum0 = M.reduce((a, m) => a + m.y.siste / m.n * m.q, 0); if (sum0 >= netto) continue;
+    for (const m of M) { const andre = sum0 - m.y.siste / m.n * m.q; m.y = bud(m.S, L(m.id), (netto - andre) / m.q * m.n, now); }
+    const kost = M.reduce((a, m) => a + m.y.bud / m.n * m.q, 0), per = netto - kost;
+    const stk = Math.min(V.creationCash / kost, ...M.map(m => Math.min(byId.get(m.id).limit || 1e9, Math.max(m.y.vol * .15, m.y.vol >= Math.max(3, 2 * m.q / m.n) ? m.q / m.n : 0)) * m.n / m.q), ...sel.map(o => Math.max(o.vol * .15, o.vol >= Math.max(3, 2 * o.q) ? o.q : 0) / o.q));
+    const ant = Math.floor(stk + 1e-9); if (ant < 1) continue;
+    R.push({ navn: x.navnR, ant, kost: Math.round(kost), per: Math.round(per), profitt: Math.round(per * ant), roi: per / kost,
+      mats: M.map(m => ({ id: m.id, navn: m.navn, antall: Math.ceil(m.q * ant / m.n), bud: m.y.bud, siste: m.y.siste, tynn: m.y.tynn, treff: m.y.treff, maks: m.y.maks, til: m.n > 1 || x.mats.every(([i]) => i !== m.id) ? 1 : 0 })), ut: sel.map(o => ({ id: o.id, navn: o.navn, antall: o.q * ant, pris: o.pris })) });
+  }
+  return R.sort((a, b) => b.profitt - a.profitt);
+}
+export function lagMsg(o, nytt, ferdig = []) {
+  const l = ["**By**", ...o.mats.map(m => ferdig.includes(m.id) ? `${m.navn}: kjøpt` : `${m.navn}${m.til ? " (knuses til deler)" : ""}: **${N(m.bud)}** × ${N(m.antall)}${m.tynn ? `\n-# siste ${N(m.siste)} · maks ${N(m.maks)} · ville truffet innen 12 t ${Math.round(m.treff * 100)} % av siste uke` : ""}`), "**Selg**", ...o.ut.map(u => `${u.navn}: **${N(u.pris)}** × ${N(u.antall)}`)];
+  return { title: `${nytt ? "NYTT BUD" : "CREATION"}: ${o.navn}`.slice(0, 250), url: link(o.mats[0].id), color: nytt ? 0xb98ae6 : 0x8a6ae6, description: (nytt ? "Noen har trolig lagt et høyere bud. Flippen er fortsatt god.\n" : "") + l.join("\n"), fields: [{ name: "Profitt", value: `${g(o.profitt)} (${P(o.roi)})`, inline: true }, { name: "Binder", value: g(o.kost * o.ant), inline: true }] };
+}
+// hvilke creation-varsler som skal sendes nå
+export function lagVarsler(R, mem, now, V = VALG) {
+  const ut = []; let nye = 0;
+  for (const k in mem) if (now - mem[k].t > DAY) delete mem[k];
+  for (const o of R) {
+    if (o.profitt < V.creationProfitt || o.roi * 100 < V.creationAvkastning) continue;
+    const m = mem[o.navn];
+    if (!m) { // samme del i et annet aktivt varsel gir ikke enda en melding
+      const i = o.mats[0].id; if (Object.values(mem).some(x => x.bud[i]) || ut.some(x => x.o.mats.some(y => y.id === i))) continue;
+      if (nye++ < 3) ut.push({ o, ny: false }); continue; }
+    // overbudt: et nyere salg har gått for mer enn budet du fikk
+    if (m.n < 4 && now - m.sist >= 2 * HR && o.mats.some(x => x.tynn && !m.ferdig.includes(x.id) && m.bud[x.id] && x.siste > m.bud[x.id])) ut.push({ o, ny: true });
+  }
+  return ut;
+}
+
+/* ---------- nyheter ---------- */
+const tekst = s => (s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/<[^>]+>/g, " ").replace(/&#x([0-9a-f]+);/gi, (_, n) => String.fromCodePoint(parseInt(n, 16))).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(+n)).replace(/&quot;/g, '"').replace(/&apos;|&rsquo;|&lsquo;/g, "'").replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/\u2019/g, "'").replace(/\s+/g, " ").trim();
+export function lesFeed(x) {
+  const t = (b, n) => tekst(b.match(new RegExp(`<${n}[^>]*>([\\s\\S]*?)</${n}>`))?.[1]);
+  return [...x.matchAll(/<(item|entry)>[\s\S]*?<\/\1>/g)].map(([b]) => ({ tittel: t(b, "title"), url: t(b, "link") || tekst(b.match(/<link[^>]*href="([^"]+)"/)?.[1]), type: t(b, "category"), om: t(b, "description").slice(0, 300), bilde: b.match(/<enclosure[^>]*url="(https:[^"]+)"/)?.[1] }))
+    .filter(n => n.tittel && /^https:/.test(n.url) && !n.url.includes("/shorts/"));
+}
+// items som kan handles på GE og som nevnes i nyheten, de du følger først
+export function nevnt(txt, map, fulgt) {
+  const T = ` ${txt.toLowerCase()} `, f = new Set(fulgt), v = map.filter(i => i.name.length >= 9 && i.name.includes(" ") && T.includes(i.name.toLowerCase())).filter(i => new RegExp(`[^a-z]${i.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`).test(T));
+  return v.filter(i => !v.some(j => j !== i && j.name.length > i.name.length && j.name.toLowerCase().includes(i.name.toLowerCase()))).sort((a, b) => f.has(b.id) - f.has(a.id) || b.name.length - a.name.length).slice(0, 12).map(i => i.name);
+}
+const side = async u => { const r = await fetch(u, { headers: { "User-Agent": "Mozilla/5.0 (compatible; flip-varsler)" }, signal: AbortSignal.timeout(15000) }); if (!r.ok) throw Error(`${u}: HTTP ${r.status}`); return r.text(); };
+export async function nyheter(st, map, ids, now, hent = side, send = discord) {
+  st.nytt ||= {}; let ant = 0;
+  for (const [navn, url] of VALG.nyheter) {
+    const m = st.nytt[navn] ||= { sett: null, ok: now };
+    try {
+      const L = lesFeed(await hent(url)); if (!L.length) throw Error(`${navn}: tom feed`);
+      m.ok = now; m.sagt = false;
+      if (!m.sett) { // første gang: vis siste nyhet, så du ser at det virker
+        if (await send({ content: `Nyhetsvarsel er på for **${navn}**. Siste nå: [${L[0].tittel}](${L[0].url})` })) m.sett = L.map(n => n.url);
+        continue;
+      }
+      for (const n of L.filter(n => !m.sett.includes(n.url)).slice(0, 5).reverse()) {
+        let it = []; if (navn === "OSRS") try { const h = await hent(n.url); it = nevnt(tekst(h.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")), map, ids); } catch (e) { console.error("Nyhet:", e.message); }
+        const e = { title: `NYHET: ${n.tittel}`.slice(0, 250), url: n.url, color: 0xd9534f, description: [n.om, it.length ? `**Nevner:** ${it.join(", ")}` : ""].filter(Boolean).join("\n\n") || undefined, footer: { text: [navn, n.type].filter(Boolean).join(" · ") } };
+        if (n.bilde) e.thumbnail = { url: n.bilde };
+        if (await send({ embeds: [e] })) { m.sett.unshift(n.url); ant++; }
+      }
+      m.sett = m.sett.slice(0, 200);
+    } catch (e) {
+      console.error("Nyheter:", e.message);
+      if (now - m.ok > DAY && !m.sagt) m.sagt = await send({ content: `Jeg har ikke fått hentet nyheter fra ${navn} på et døgn.` });
+    }
+  }
+  return ant;
+}
+
 export async function main(dir, now = Math.floor(Date.now() / 1000)) {
   const rd = (f, d) => fs.existsSync(`${dir}/${f}`) ? JSON.parse(fs.readFileSync(`${dir}/${f}`, "utf8")) : d;
   const st = rd("state.json", { auto: null, sets: [], sig: [], log: [], hello: false, digest: "", cool: {}, week: {} }), hist = rd("hist.json", {});
@@ -234,6 +413,7 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
   st.tips = (st.tips || []).filter(s => now - s.t < 1.5 * DAY);
   for (const e of await fraMobil(st)) {
     const id = byName.get(e.name.toLowerCase())?.id; if (!id) { console.warn("Ukjent item:", e.name); continue; }
+    if (e.side === "k" && e.done) for (const m of Object.values(st.lag || {})) if (m.bud[id] && !m.ferdig.includes(id)) m.ferdig.push(id);
     let s = st.sig.find(x => x.id === id);
     if (!s && e.side === "k") { s = st.tips.find(x => x.id === id); if (s) { st.tips.splice(st.tips.indexOf(s), 1); st.sig.push(s); } }
     if (!s) continue; // egne flips, som creation, blandes ikke inn
@@ -273,8 +453,13 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
   }
   const buys = items.filter(o => o.status === "kjop" && !st.sig.some(s => s.id === o.id) && now - (st.cool[o.id] || 0) > 12 * HR).sort((a, b) => b.profit - a.profit).slice(0, 5);
   for (const o of buys) E.push({ ...buyMsg(o), salg: { id: o.id, navn: o.name, k: o.lo, n: o.qty, t: now } });
+  let lag = [], lv = []; st.lag ||= {};
+  try { lag = await creation(latest, byId, now, get); lv = lagVarsler(lag, st.lag, now); } catch (e) { console.error("Creation:", e.message); }
   let sent = true; for (let i = 0; i < E.length; i += 10) sent = await discord(pakk(E.slice(i, i + 10))) && sent;
   if (sent) for (const o of buys) st.sig.push({ id: o.id, name: o.name, t: now, buy: o.lo, target: o.target, qty: o.qty });
+  // egen melding, så en feil her aldri stopper de vanlige varslene
+  if (lv.length && await discord({ embeds: lv.map(v => lagMsg(v.o, v.ny, st.lag[v.o.navn]?.ferdig)) })) for (const { o } of lv) { const m = st.lag[o.navn]; st.lag[o.navn] = { t: m?.t || now, sist: now, n: (m?.n || 0) + 1, ferdig: m?.ferdig || [], bud: Object.fromEntries(o.mats.map(x => [x.id, x.bud])) }; }
+  const nn = await nyheter(st, map, ids, now);
   if (!st.hello) st.hello = await discord({ content: `Boten er koblet til og følger ${ids.length} items. Kjøpsvarsler starter når den har hentet to uker med historikk, som regel innen en time.\n${ids.map(i => byId.get(i).name).join(", ")}`.slice(0, 1950) });
   const lz = oslo(now);
   if (VALG.kveldsoversikt != null && lz.h >= VALG.kveldsoversikt && st.digest !== lz.d) {
@@ -288,8 +473,8 @@ export async function main(dir, now = Math.floor(Date.now() / 1000)) {
   wr("vakt.json", { t: now,
     buy: items.filter(o => o.buyAt > 0 && !st.sig.some(s => s.id === o.id) && now - (st.cool[o.id] || 0) > 12 * HR).map(o => [o.id, o.buyAt, o.ref]),
     sell: st.sig.filter(s => !s.told && (st.phone ? s.k : s.fill)).map(s => [s.id, s.target]) });
-  wr("data.json", { t: now, phone: !!st.phone, left, open: st.sig, log: st.log, miss, items: items.map(({ H, ...o }) => ({ ...o, icon: byId.get(o.id).icon })) });
-  console.log(`${ids.length} items, ${n} timer hentet, ${left} gjenstår, ${E.length} varsler`);
+  wr("data.json", { t: now, phone: !!st.phone, left, open: st.sig, log: st.log, miss, creation: lag, items: items.map(({ H, ...o }) => ({ ...o, icon: byId.get(o.id).icon })) });
+  console.log(`${ids.length} items, ${n} timer hentet, ${left} gjenstår, ${E.length + lv.length} varsler, ${lag.length} creation-flips, ${nn} nyheter`);
   return { items, E, left };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv[2] || "ut");
